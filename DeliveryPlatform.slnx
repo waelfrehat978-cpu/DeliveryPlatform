@@ -8,6 +8,8 @@
     <File Path="docs/day-01.md" />
     <File Path="docs/authorization-matrix.md" />
     <File Path="docs/day-02.md" />
+    <File Path="docs/day-03-concurrency.md" />
+    <File Path="docs/day-03-incidents.md" />
   </Folder>
   <Folder Name="/Solution Items/">
     <File Path="README.md" />
@@ -15,5 +17,6 @@
   </Folder>
   <Project Path="DeliveryPlatform.Api/DeliveryPlatform.Api.csproj" />
   <Project Path="DeliveryPlatform.Data/DeliveryPlatform.Data.csproj" />
+  <Project Path="DeliveryPlatform.LoadTester/DeliveryPlatform.LoadTester.csproj" />
   <Project Path="DeliveryPlatform.Service/DeliveryPlatform.Service.csproj" />
 </Solution>

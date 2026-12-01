@@ -6,7 +6,8 @@ namespace DeliveryPlatform.Service.Interfaces
     public interface IOrderService
     {
         Task<OrderResponseDto> CreateOrderAsync(
-            CreateOrderDto request);
+    CreateOrderDto request,
+    string? idempotencyKey);
 
         Task<OrderDetailsDto> GetOrderByIdAsync(
             int orderId);

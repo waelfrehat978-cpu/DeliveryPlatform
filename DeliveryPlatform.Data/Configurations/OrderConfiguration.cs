@@ -72,6 +72,16 @@ namespace DeliveryPlatform.Data.Configurations
                 .WithMany()
                 .HasForeignKey(o => o.AddressId).IsRequired()
                 .OnDelete(DeleteBehavior.Restrict);
+            entity.Property(o => o.IdempotencyKey)
+    .HasMaxLength(100);
+
+            entity.HasIndex(o => new
+            {
+                o.CustomerId,
+                o.IdempotencyKey
+            })
+            .IsUnique()
+            .HasFilter("[IdempotencyKey] IS NOT NULL");
         }
     }
 }
