@@ -2,6 +2,7 @@
 
 public class OtpOptions
 {
+    public int SignupTokenExpiryMinutes { get; set; } = 10;
     public int ExpiryMinutes { get; set; } = 5;
 
     public int MaxWrongTries { get; set; } = 5;

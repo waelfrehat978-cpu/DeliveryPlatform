@@ -2,15 +2,43 @@
 
 A multi-store delivery platform backend built with ASP.NET Core 10 and Entity Framework Core 10.
 
-The project provides customer, partner, and admin authentication, store and product management, order processing, role-based authorization, refresh-token rotation, OTP verification, audit trails, and application logging.
+The platform supports customer, partner, and admin authentication, store and product management, order processing, role-based authorization, refresh-token rotation, OTP verification, audit trails, application logging, and concurrency-safe order processing.
+
+## Features
+
+- Customer authentication using phone numbers and OTP verification.
+- Partner and Admin authentication using email and password.
+- JWT access tokens and refresh-token rotation.
+- Refresh-token reuse detection.
+- Role-based authorization and resource ownership validation.
+- Store and product management.
+- Order creation and inventory management.
+- Order idempotency to prevent duplicate orders.
+- Concurrency handling for inventory, OTP verification, and refresh tokens.
+- Order code generation with duplicate-code retry handling.
+- Audit trails for supported entities.
+- Structured application logging.
+- Load testing for concurrent order creation and deadlock investigation.
 
 ## Project Structure
 
-The solution contains three main projects:
+The solution contains the following projects:
 
 - `DeliveryPlatform.Api`: ASP.NET Core Web API, controllers, middleware, authentication configuration, and application startup.
 - `DeliveryPlatform.Service`: Business logic, services, DTOs, authorization, and application interfaces.
 - `DeliveryPlatform.Data`: EF Core DbContext, entities, database configuration, migrations, and data seeding.
+- `DeliveryPlatform.LoadTester`: Console application used to test concurrent order creation and investigate SQL Server deadlocks.
+
+## Technologies
+
+- ASP.NET Core 10
+- Entity Framework Core 10
+- SQL Server
+- JWT Bearer Authentication
+- ASP.NET Core Identity Password Hasher
+- Serilog
+- HttpClient
+- Task-based asynchronous programming
 
 ## Requirements
 
@@ -18,70 +46,72 @@ The solution contains three main projects:
 - SQL Server
 - Entity Framework Core tools
 
-## Run It
+## Getting Started
 
-1. Install SQL Server and the .NET 10 SDK.
+### 1. Install the EF Core tool
 
-2. Install the EF Core tool once:
+Install the EF Core command-line tool once:
 
-   ```bash
-   dotnet tool install --global dotnet-ef
-   ```
+```bash
+dotnet tool install --global dotnet-ef
+```
 
-3. Clone this repository:
+### 2. Clone the repository
 
-   ```bash
-   git clone https://github.com/waelfrehat978-cpu/DeliveryPlatform.git
-   cd DeliveryPlatform
-   ```
+```bash
+git clone https://github.com/waelfrehat978-cpu/DeliveryPlatform.git
+cd DeliveryPlatform
+```
 
-4. Copy the example configuration:
+### 3. Configure the application
 
-   ```text
-   DeliveryPlatform.Api/appsettings.Example.json
-   ```
+Copy:
 
-   to:
+`DeliveryPlatform.Api/appsettings.Example.json`
 
-   ```text
-   DeliveryPlatform.Api/appsettings.json
-   ```
+to:
 
-5. Open `DeliveryPlatform.Api/appsettings.json` and configure your connection string, JWT key, and seed credentials.
+`DeliveryPlatform.Api/appsettings.json`
 
-6. Create or update the database:
+Open `appsettings.json` and configure the connection string, JWT settings, and seed credentials.
 
-   ```bash
-   dotnet ef database update --project DeliveryPlatform.Data --startup-project DeliveryPlatform.Api
-   ```
+### 4. Create or update the database
 
-7. Fill the database with test data:
+From the solution root:
 
-   ```bash
-   dotnet run --project DeliveryPlatform.Api -- --reseed
-   ```
+```bash
+dotnet ef database update --project DeliveryPlatform.Data --startup-project DeliveryPlatform.Api
+```
 
-   **Warning:** The `--reseed` option is intended for development and testing. It resets seeded data and may delete existing database records. Do not run it against a database containing data you need to keep.
+### 5. Seed development data
 
-8. Run the API:
+```bash
+dotnet run --project DeliveryPlatform.Api -- --reseed
+```
 
-   ```bash
-   dotnet run --project DeliveryPlatform.Api
-   ```
+**Warning:** The `--reseed` option is intended for development and testing. It resets seeded data and may delete existing database records. Do not run it against a database containing data you need to keep.
 
-9. Open the API documentation:
+### 6. Run the API
 
-   `http://localhost:5131/swagger`
+```bash
+dotnet run --project DeliveryPlatform.Api
+```
 
-   The API base URL is:
+### 7. Open the API documentation
 
-   `https://localhost:7195`
+Swagger UI:
 
-   These are the default local development URLs. Actual URLs may depend on your launch settings.
+`http://localhost:5131/swagger`
+
+Default API base URL:
+
+`https://localhost:7195`
+
+These are the default local development URLs. Actual URLs may depend on the application's launch settings.
 
 ## Configuration
 
-Before running the application, configure the following sections in `DeliveryPlatform.Api/appsettings.json`.
+Configure the following sections in `DeliveryPlatform.Api/appsettings.json`.
 
 ### ConnectionStrings
 
@@ -116,9 +146,9 @@ Never commit real JWT keys or other secrets to source control.
 
 Do not commit real passwords or secret values to source control.
 
-## Seeded Login Credentials
+## Seeded Login Accounts
 
-The seeder creates the following accounts:
+The seeder creates the following account types:
 
 | Role | Login | Password |
 |---|---|---|
@@ -129,8 +159,6 @@ The seeder creates the following accounts:
 Each seeded Store has one Partner account, and each seeded Customer has one Customer account.
 
 ## Authentication
-
-The API supports different authentication flows depending on the user role.
 
 ### Customer Authentication
 
@@ -160,6 +188,7 @@ The API returns access and refresh tokens after successful authentication.
 - Only hashed refresh tokens are stored in the database.
 - Refresh tokens are rotated when used.
 - Reuse of a revoked refresh token is detected and handled by the authentication service.
+- Concurrent refresh requests using the same token are handled so that the token cannot be successfully reused multiple times.
 
 ## Authorization
 
@@ -173,9 +202,64 @@ Protected resources are checked against the authenticated user's permissions and
 
 For example, Partner access to store-related resources is validated against the Partner's assigned Store.
 
+Customer order creation uses the authenticated user's identity rather than trusting a customer ID supplied in the request.
+
+## Order Processing
+
+The order processing flow includes:
+
+- Order creation and order code generation.
+- Inventory validation and stock updates.
+- Delivery fee calculation.
+- Transactional order processing.
+- Order ownership and resource authorization.
+- Idempotency support for order creation.
+
+### Inventory Concurrency
+
+Concurrent order requests can cause race conditions when multiple requests attempt to purchase the same inventory.
+
+The order processing implementation includes concurrency handling to prevent overselling when multiple requests compete for limited stock.
+
+### Order Code Generation
+
+Order codes are generated using a database sequence.
+
+If a generated order code conflicts with the unique database index `IX_Order_OrderCode`, the application generates a new code and retries saving the order, with a limited number of attempts.
+
+Duplicate order codes are handled separately from duplicate idempotency keys.
+
+### Idempotency
+
+Order creation supports the `Idempotency-Key` request header.
+
+When the same customer submits repeated requests using the same idempotency key, the application prevents the creation of duplicate orders.
+
+The database uses a unique filtered index on the customer and idempotency key combination.
+
+Different customers can use the same idempotency key without affecting each other's orders.
+
+## Concurrency and Reliability
+
+Day 3 focused on identifying and fixing concurrency issues that can occur when multiple requests execute at the same time.
+
+The work includes:
+
+- Inventory race-condition handling.
+- Preventing duplicate order counter values.
+- Atomic OTP wrong-attempt counting.
+- Concurrent refresh-token rotation protection.
+- Order idempotency.
+- Duplicate order code retry handling.
+- Deadlock investigation during concurrent order creation.
+
+These changes help maintain data consistency when multiple requests attempt to update the same resources.
+
 ## Logging and Audit Trails
 
 The application uses structured application logging to record application events and errors.
+
+Serilog is configured for console logging and rolling daily log files.
 
 Audit trails record selected changes to supported entities, including the action, affected entity, timestamp, and user where available.
 
@@ -184,6 +268,68 @@ Application logs and audit trails serve different purposes:
 - **Logging:** Helps diagnose application behavior and errors.
 - **Audit trails:** Record selected data changes for traceability.
 
+## Load Tester
+
+The solution includes a console application named `DeliveryPlatform.LoadTester` for testing concurrent order creation and investigating potential SQL Server deadlocks.
+
+### Configuration
+
+Before running the load tester, make sure that:
+
+- The API is running.
+- The database is seeded with the required test data.
+- Store `267` and the configured products exist.
+- Customers `100004` and `100005` exist.
+- Customer `100004` has address `140001`.
+- Customer `100005` has address `140002`.
+- Both customers have valid JWT access tokens.
+
+### Run the Load Tester
+
+From the solution root directory:
+
+```bash
+dotnet run --project DeliveryPlatform.LoadTester
+```
+
+### Required Input
+
+The application asks for two JWT access tokens:
+
+1. Customer A (`100004`) token.
+2. Customer B (`100005`) token.
+
+Both tokens must be valid and belong to the corresponding customers.
+
+### Test Configuration
+
+The current test uses:
+
+- **20 pairs** of concurrent requests.
+- **40 total order requests**.
+- Store ID: `267`.
+- Customer A: `100004`, Address ID: `140001`.
+- Customer B: `100005`, Address ID: `140002`.
+- Product IDs: `160915` and `175415`.
+
+Each pair sends two order requests concurrently using `Task.WhenAll`.
+
+The requests contain the same two products but use opposite product ordering to test concurrent access to the products.
+
+### Results
+
+After the test finishes, the application displays:
+
+- Total number of pairs.
+- Total number of requests.
+- Successful orders.
+- Failed orders.
+- Total execution time.
+
+Check the API logs for SQL Server deadlock error `1205` when investigating deadlock behavior.
+
+**Note:** The current test configuration is defined directly in `Program.cs`. The pair count, customer IDs, address IDs, store ID, and product IDs are not entered interactively.
+
 ## Development Notes
 
 - Use local development credentials only for testing.
@@ -191,3 +337,5 @@ Application logs and audit trails serve different purposes:
 - Do not expose OTP codes through production logging.
 - Do not use the development `LogSmsSender` as a production SMS provider.
 - Avoid running `--reseed` against databases containing important data.
+- Configure secure JWT keys and passwords before deployment.
+- Review logging and authentication settings before using the application in a production environment.

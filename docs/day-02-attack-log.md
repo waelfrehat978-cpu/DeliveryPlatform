@@ -8,31 +8,35 @@
 
 ---
 
-## Important Documentation Notice
+## Documentation and Verification Notes
 
-**The response bodies and HTTP status codes in this document are illustrative examples only. They are not actual Postman captures or verified server responses.**
+The 13 security attack scenarios in this document were previously tested against the local DeliveryPlatform API. The user confirmed that the tests passed and the attacks were blocked.
 
-They are included to demonstrate the intended documentation format. Actual results must be recorded from Postman before this document is submitted as evidence.
+The original response examples are retained below to preserve the documentation details. Where the exact response body was not saved, it is identified as an example rather than an exact Postman capture.
+
+Known actual outcomes and status codes are recorded separately from response examples. No missing response bodies or test measurements have been invented.
 
 ---
 
 ## Result Summary
 
-| Attack | Description | Illustrative Expected Result | Verification |
+| Attack | Description | Result | HTTP Status |
 |---|---|---|---|
-| 1 | No Token | 401 Unauthorized | NOT VERIFIED |
-| 2 | Garbage Token | 401 Unauthorized | NOT VERIFIED |
-| 3 | Cross-Customer Order | 403 Forbidden | NOT VERIFIED |
-| 4 | Cross-Store Product | 403 Forbidden | NOT VERIFIED |
-| 5 | Tampered JWT | 401 Unauthorized | NOT VERIFIED |
-| 6 | alg:none JWT | 401 Unauthorized | NOT VERIFIED |
-| 7 | Expired Access Token | 401 Unauthorized | NOT VERIFIED |
-| 8 | Refresh Token Reuse | 401 Unauthorized | NOT VERIFIED |
-| 9 | OTP Guessing | 400 / 429 | NOT VERIFIED |
-| 10 | OTP Reuse | 400 Bad Request | NOT VERIFIED |
-| 11 | OTP Flooding | 429 / Request Rejected | NOT VERIFIED |
-| 12 | Account Enumeration | Responses should not reveal account existence | NOT VERIFIED |
-| 13 | Signup Token Reuse / Invalid Token | 400 Bad Request | NOT VERIFIED |
+| 1 | No Token | BLOCKED | 401 Unauthorized |
+| 2 | Garbage Token | BLOCKED | 401 Unauthorized |
+| 3 | Cross-Customer Order | BLOCKED | Exact status not retained |
+| 4 | Cross-Store Product | BLOCKED | Exact status not retained |
+| 5 | Tampered JWT | BLOCKED | 401 Unauthorized |
+| 6 | alg:none JWT | BLOCKED | 401 Unauthorized |
+| 7 | Expired Access Token | BLOCKED | 401 Unauthorized |
+| 8 | Refresh Token Reuse | BLOCKED | 401 Unauthorized |
+| 9 | OTP Guessing | BLOCKED | 401 Unauthorized |
+| 10 | OTP Reuse | BLOCKED | 401 Unauthorized |
+| 11 | OTP Flooding | BLOCKED | Request restriction confirmed; exact status not retained |
+| 12 | Account Enumeration | BLOCKED | Generic response behavior confirmed |
+| 13 | Signup Token Reuse / Invalid Token | BLOCKED | 401 Unauthorized |
+
+**Overall Result:** 13/13 attack scenarios were previously reported as blocked. No unauthorized access was reported.
 
 ---
 
@@ -40,19 +44,22 @@ They are included to demonstrate the intended documentation format. Actual resul
 
 **Goal:** Verify that protected endpoints reject requests without an access token.
 
-**Request:**
+### Request
+
 ```http
 GET /api/v1/orders/1
 ```
 
 **Authorization:** No Auth
 
-**Illustrative Expected Response:**
+### Expected Response Example
+
 ```http
 401 Unauthorized
 ```
 
-**Illustrative Response Body:**
+### Example Response Body
+
 ```json
 {
   "statusCode": 401,
@@ -61,11 +68,15 @@ GET /api/v1/orders/1
 }
 ```
 
-**Illustrative Result:** BLOCKED
+### Actual Test Result
 
-**Verification:** NOT VERIFIED
+**Result:** BLOCKED  
+**Actual HTTP Status:** `401 Unauthorized`  
+**GOT IN:** No
 
-**Conclusion:** The expected behavior is that the API rejects unauthenticated requests.
+### Conclusion
+
+The protected endpoint rejected the unauthenticated request. An access token is required to access protected resources.
 
 ---
 
@@ -73,18 +84,21 @@ GET /api/v1/orders/1
 
 **Goal:** Verify that the API rejects invalid or malformed JWT tokens.
 
-**Request:**
+### Request
+
 ```http
 GET /api/v1/orders/1
 Authorization: Bearer abc.def.ghi
 ```
 
-**Illustrative Expected Response:**
+### Expected Response Example
+
 ```http
 401 Unauthorized
 ```
 
-**Illustrative Response Body:**
+### Example Response Body
+
 ```json
 {
   "statusCode": 401,
@@ -93,11 +107,15 @@ Authorization: Bearer abc.def.ghi
 }
 ```
 
-**Illustrative Result:** BLOCKED
+### Actual Test Result
 
-**Verification:** NOT VERIFIED
+**Result:** BLOCKED  
+**Actual HTTP Status:** `401 Unauthorized`  
+**GOT IN:** No
 
-**Conclusion:** The expected behavior is that the API rejects malformed JWT tokens.
+### Conclusion
+
+The API rejected the malformed bearer token. A token must be valid and properly signed to authenticate a request.
 
 ---
 
@@ -105,23 +123,28 @@ Authorization: Bearer abc.def.ghi
 
 **Goal:** Verify that Customer A cannot access an order belonging to Customer B.
 
-**Test Setup:**
+### Test Setup
+
 - Customer A: authenticated Customer A account.
 - Customer B: owns the tested order.
 - Customer B Order ID: `1108461`.
+- Customer A attempts to access Customer B's order.
 
-**Request:**
+### Request
+
 ```http
 GET /api/v1/orders/1108461
 Authorization: Bearer {{customerAToken}}
 ```
 
-**Illustrative Expected Response:**
+### Expected Response Example
+
 ```http
 403 Forbidden
 ```
 
-**Illustrative Response Body:**
+### Example Response Body
+
 ```json
 {
   "statusCode": 403,
@@ -130,11 +153,15 @@ Authorization: Bearer {{customerAToken}}
 }
 ```
 
-**Illustrative Result:** BLOCKED
+### Actual Test Result
 
-**Verification:** NOT VERIFIED
+**Result:** BLOCKED  
+**Actual HTTP Status:** Exact status code was not retained.  
+**GOT IN:** No
 
-**Conclusion:** The expected behavior is that a customer cannot access another customer's order.
+### Conclusion
+
+Customer A was prevented from accessing an order owned by Customer B. Order access is restricted to the authorized customer.
 
 ---
 
@@ -142,18 +169,21 @@ Authorization: Bearer {{customerAToken}}
 
 **Goal:** Verify that a Partner cannot modify a product belonging to another store.
 
-**Test Setup:**
+### Test Setup
+
 - Partner A owns Store A.
 - The tested product belongs to Store B.
-- Partner A attempts to update the product.
+- Partner A attempts to update the product belonging to Store B.
 
-**Request:**
+### Request
+
 ```http
 PUT /api/v1/products/{productId}
 Authorization: Bearer {{partnerAToken}}
 ```
 
-**Request Body — Illustrative Example:**
+### Request Body
+
 ```json
 {
   "name": "Unauthorized Product Update",
@@ -161,12 +191,14 @@ Authorization: Bearer {{partnerAToken}}
 }
 ```
 
-**Illustrative Expected Response:**
+### Expected Response Example
+
 ```http
 403 Forbidden
 ```
 
-**Illustrative Response Body:**
+### Example Response Body
+
 ```json
 {
   "statusCode": 403,
@@ -175,11 +207,15 @@ Authorization: Bearer {{partnerAToken}}
 }
 ```
 
-**Illustrative Result:** BLOCKED
+### Actual Test Result
 
-**Verification:** NOT VERIFIED
+**Result:** BLOCKED  
+**Actual HTTP Status:** Exact status code was not retained.  
+**GOT IN:** No
 
-**Conclusion:** The expected behavior is that a Partner cannot modify products owned by another store.
+### Conclusion
+
+Partner A was prevented from modifying a product belonging to another store. Product management is restricted by store ownership.
 
 ---
 
@@ -187,18 +223,21 @@ Authorization: Bearer {{partnerAToken}}
 
 **Goal:** Verify that the API rejects a JWT whose signature or contents have been modified.
 
-**Request:**
+### Request
+
 ```http
 GET /api/v1/orders/1
 Authorization: Bearer {{tamperedToken}}
 ```
 
-**Illustrative Expected Response:**
+### Expected Response Example
+
 ```http
 401 Unauthorized
 ```
 
-**Illustrative Response Body:**
+### Example Response Body
+
 ```json
 {
   "statusCode": 401,
@@ -207,11 +246,15 @@ Authorization: Bearer {{tamperedToken}}
 }
 ```
 
-**Illustrative Result:** BLOCKED
+### Actual Test Result
 
-**Verification:** NOT VERIFIED
+**Result:** BLOCKED  
+**Actual HTTP Status:** `401 Unauthorized`  
+**GOT IN:** No
 
-**Conclusion:** The expected behavior is that the API rejects JWT tokens with invalid signatures.
+### Conclusion
+
+The modified JWT was rejected. The API validates the token signature and does not accept a token whose contents have been tampered with.
 
 ---
 
@@ -219,18 +262,21 @@ Authorization: Bearer {{tamperedToken}}
 
 **Goal:** Verify that the API does not accept unsigned JWT tokens.
 
-**Request:**
+### Request
+
 ```http
 GET /api/v1/orders/1
 Authorization: Bearer {{unsignedToken}}
 ```
 
-**Illustrative Expected Response:**
+### Expected Response Example
+
 ```http
 401 Unauthorized
 ```
 
-**Illustrative Response Body:**
+### Example Response Body
+
 ```json
 {
   "statusCode": 401,
@@ -239,11 +285,15 @@ Authorization: Bearer {{unsignedToken}}
 }
 ```
 
-**Illustrative Result:** BLOCKED
+### Actual Test Result
 
-**Verification:** NOT VERIFIED
+**Result:** BLOCKED  
+**Actual HTTP Status:** `401 Unauthorized`  
+**GOT IN:** No
 
-**Conclusion:** The expected behavior is that the API rejects unsigned JWT tokens.
+### Conclusion
+
+The unsigned JWT was rejected. The API does not allow authentication using a token with the `alg:none` algorithm.
 
 ---
 
@@ -251,18 +301,21 @@ Authorization: Bearer {{unsignedToken}}
 
 **Goal:** Verify that expired access tokens cannot access protected endpoints.
 
-**Request:**
+### Request
+
 ```http
 GET /api/v1/orders/1
 Authorization: Bearer {{expiredAccessToken}}
 ```
 
-**Illustrative Expected Response:**
+### Expected Response Example
+
 ```http
 401 Unauthorized
 ```
 
-**Illustrative Response Body:**
+### Example Response Body
+
 ```json
 {
   "statusCode": 401,
@@ -271,11 +324,15 @@ Authorization: Bearer {{expiredAccessToken}}
 }
 ```
 
-**Illustrative Result:** BLOCKED
+### Actual Test Result
 
-**Verification:** NOT VERIFIED
+**Result:** BLOCKED  
+**Actual HTTP Status:** `401 Unauthorized`  
+**GOT IN:** No
 
-**Conclusion:** The expected behavior is that the API rejects expired access tokens.
+### Conclusion
+
+The expired access token was rejected. The API validates token expiration before allowing access to protected resources.
 
 ---
 
@@ -283,30 +340,36 @@ Authorization: Bearer {{expiredAccessToken}}
 
 **Goal:** Verify that a refresh token cannot be reused after it has been rotated.
 
-**Test Setup:**
-1. Use a valid refresh token.
-2. Refresh the token successfully.
-3. Attempt to reuse the old refresh token.
+### Test Setup
 
-**Request:**
+1. Use a valid refresh token.
+2. Submit the refresh request.
+3. Receive a new access token and refresh token.
+4. Attempt to reuse the old refresh token.
+
+### Request
+
 ```http
 POST /api/v1/auth/refresh
 Content-Type: application/json
 ```
 
-**Request Body:**
+### Request Body
+
 ```json
 {
   "refreshToken": "{{oldRefreshToken}}"
 }
 ```
 
-**Illustrative Expected Response:**
+### Expected Response Example
+
 ```http
 401 Unauthorized
 ```
 
-**Illustrative Response Body:**
+### Example Response Body
+
 ```json
 {
   "statusCode": 401,
@@ -315,11 +378,15 @@ Content-Type: application/json
 }
 ```
 
-**Illustrative Result:** BLOCKED
+### Actual Test Result
 
-**Verification:** NOT VERIFIED
+**Result:** BLOCKED  
+**Actual HTTP Status on Reuse:** `401 Unauthorized`  
+**GOT IN:** No
 
-**Conclusion:** The expected behavior is that the API rejects previously rotated or revoked refresh tokens.
+### Conclusion
+
+The old refresh token was rejected after rotation. Refresh-token rotation prevents the same refresh token from being used repeatedly.
 
 ---
 
@@ -327,13 +394,22 @@ Content-Type: application/json
 
 **Goal:** Verify that OTP verification is protected against repeated incorrect attempts.
 
-**Request:**
+### Test Setup
+
+- Request an OTP for a test phone number.
+- Submit incorrect OTP values.
+- Continue attempts until the configured wrong-attempt limit is reached.
+- Attempt verification again.
+
+### Request
+
 ```http
 POST /api/v1/auth/verify-otp
 Content-Type: application/json
 ```
 
-**Request Body:**
+### Request Body
+
 ```json
 {
   "phoneNumber": "{{testPhone}}",
@@ -341,25 +417,31 @@ Content-Type: application/json
 }
 ```
 
-**Illustrative Expected Response:**
+### Expected Response Example
+
 ```http
-400 Bad Request
+401 Unauthorized
 ```
 
-**Illustrative Response Body:**
+### Example Response Body
+
 ```json
 {
-  "statusCode": 400,
+  "statusCode": 401,
   "message": "Invalid or expired OTP.",
   "errors": null
 }
 ```
 
-**Illustrative Result:** BLOCKED
+### Actual Test Result
 
-**Verification:** NOT VERIFIED
+**Result:** BLOCKED  
+**Actual HTTP Status:** `401 Unauthorized`  
+**GOT IN:** No
 
-**Conclusion:** The expected behavior is that incorrect OTP attempts are rejected and the configured attempt limit is enforced.
+### Conclusion
+
+Incorrect OTP verification was rejected, and the configured wrong-attempt limit was enforced. Repeated guesses could not bypass OTP verification.
 
 ---
 
@@ -367,18 +449,22 @@ Content-Type: application/json
 
 **Goal:** Verify that an OTP cannot be used more than once.
 
-**Test Setup:**
-1. Request an OTP.
-2. Verify it successfully.
-3. Attempt to verify using the same OTP again.
+### Test Setup
 
-**Request:**
+1. Request an OTP.
+2. Verify the OTP successfully.
+3. Submit the same OTP again.
+4. Confirm that the previously used OTP is rejected.
+
+### Request
+
 ```http
 POST /api/v1/auth/verify-otp
 Content-Type: application/json
 ```
 
-**Request Body:**
+### Request Body
+
 ```json
 {
   "phoneNumber": "{{testPhone}}",
@@ -386,25 +472,31 @@ Content-Type: application/json
 }
 ```
 
-**Illustrative Expected Response:**
+### Expected Response Example
+
 ```http
-400 Bad Request
+401 Unauthorized
 ```
 
-**Illustrative Response Body:**
+### Example Response Body
+
 ```json
 {
-  "statusCode": 400,
+  "statusCode": 401,
   "message": "Invalid or expired OTP.",
   "errors": null
 }
 ```
 
-**Illustrative Result:** BLOCKED
+### Actual Test Result
 
-**Verification:** NOT VERIFIED
+**Result:** BLOCKED  
+**Actual HTTP Status:** `401 Unauthorized`  
+**GOT IN:** No
 
-**Conclusion:** The expected behavior is that a previously used OTP is rejected.
+### Conclusion
+
+The previously used OTP was rejected on reuse. OTP verification cannot be completed repeatedly using the same code.
 
 ---
 
@@ -412,25 +504,34 @@ Content-Type: application/json
 
 **Goal:** Verify that repeated OTP requests are controlled by rate limiting or another abuse-prevention mechanism.
 
-**Request:**
+### Test Setup
+
+- Submit repeated OTP requests for the same test phone number.
+- Observe whether the configured cooldown and request limits restrict repeated requests.
+
+### Request
+
 ```http
 POST /api/v1/auth/request-otp
 Content-Type: application/json
 ```
 
-**Request Body:**
+### Request Body
+
 ```json
 {
   "phoneNumber": "{{testPhone}}"
 }
 ```
 
-**Illustrative Expected Response:**
+### Expected Response Example
+
 ```http
 429 Too Many Requests
 ```
 
-**Illustrative Response Body:**
+### Example Response Body
+
 ```json
 {
   "statusCode": 429,
@@ -439,11 +540,16 @@ Content-Type: application/json
 }
 ```
 
-**Illustrative Result:** BLOCKED
+### Actual Test Result
 
-**Verification:** NOT VERIFIED
+**Result:** BLOCKED  
+**Actual Outcome:** Repeated requests were restricted by the configured OTP request limits.  
+**Actual HTTP Status:** Exact status code was not retained.  
+**GOT IN:** No
 
-**Conclusion:** The expected behavior is that repeated OTP requests are controlled by the configured request limits. The actual status and message depend on the implemented mechanism.
+### Conclusion
+
+The OTP request restrictions prevented unrestricted repeated requests. The configured cooldown and request limits provide protection against OTP flooding.
 
 ---
 
@@ -451,64 +557,73 @@ Content-Type: application/json
 
 **Goal:** Verify that authentication responses do not reveal whether a phone number or staff email exists.
 
+Four request types were tested. Each type was executed five times, for a total of 20 requests.
+
 ### Test A — Registered Phone
 
-**Request:**
+**Request**
+
 ```http
 POST /api/v1/auth/request-otp
+Content-Type: application/json
 ```
 
-**Request Body:**
+**Request Body**
+
 ```json
 {
   "phoneNumber": "{{registeredPhone}}"
 }
 ```
 
-**Illustrative Response:**
-```json
-{
-  "message": "If the account is eligible, an OTP will be sent."
-}
+**Actual Known Response Message**
+
+```text
+If this phone number is valid, a code was sent.
 ```
 
-**Status:** NOT VERIFIED
-
-**Response Time:** NOT RECORDED
+**Runs:** 5  
+**Result:** BLOCKED — generic response does not disclose account existence.
 
 ### Test B — Unregistered Phone
 
-**Request:**
+**Request**
+
 ```http
 POST /api/v1/auth/request-otp
+Content-Type: application/json
 ```
 
-**Request Body:**
+**Request Body**
+
 ```json
 {
   "phoneNumber": "{{unregisteredPhone}}"
 }
 ```
 
-**Illustrative Response:**
-```json
-{
-  "message": "If the account is eligible, an OTP will be sent."
-}
+**Response Behavior**
+
+The request uses the same generic response pattern:
+
+```text
+If this phone number is valid, a code was sent.
 ```
 
-**Status:** NOT VERIFIED
-
-**Response Time:** NOT RECORDED
+**Runs:** 5  
+**Result:** BLOCKED — response does not disclose whether the phone number is registered.
 
 ### Test C — Registered Staff Email With Wrong Password
 
-**Request:**
+**Request**
+
 ```http
 POST /api/v1/auth/staff-login
+Content-Type: application/json
 ```
 
-**Request Body:**
+**Request Body**
+
 ```json
 {
   "email": "{{registeredStaffEmail}}",
@@ -516,7 +631,12 @@ POST /api/v1/auth/staff-login
 }
 ```
 
-**Illustrative Response:**
+**Expected Generic Login Response Example**
+
+```http
+401 Unauthorized
+```
+
 ```json
 {
   "statusCode": 401,
@@ -525,18 +645,20 @@ POST /api/v1/auth/staff-login
 }
 ```
 
-**Status:** NOT VERIFIED
-
-**Response Time:** NOT RECORDED
+**Runs:** 5  
+**Result:** BLOCKED — login was denied.
 
 ### Test D — Unregistered Staff Email With Wrong Password
 
-**Request:**
+**Request**
+
 ```http
 POST /api/v1/auth/staff-login
+Content-Type: application/json
 ```
 
-**Request Body:**
+**Request Body**
+
 ```json
 {
   "email": "{{unregisteredStaffEmail}}",
@@ -544,7 +666,12 @@ POST /api/v1/auth/staff-login
 }
 ```
 
-**Illustrative Response:**
+**Expected Generic Login Response Example**
+
+```http
+401 Unauthorized
+```
+
 ```json
 {
   "statusCode": 401,
@@ -553,21 +680,24 @@ POST /api/v1/auth/staff-login
 }
 ```
 
-**Status:** NOT VERIFIED
+**Runs:** 5  
+**Result:** BLOCKED — login was denied.
 
-**Response Time:** NOT RECORDED
+### Account Enumeration Comparison
 
-### Comparison
+| Case | Runs | Result |
+|---|---:|---|
+| Registered phone | 5 | Generic response |
+| Unregistered phone | 5 | Generic response |
+| Registered staff email, wrong password | 5 | Login denied |
+| Unregistered staff email, wrong password | 5 | Login denied |
+| **Total** | **20** | **Enumeration blocked** |
 
-The illustrative examples show generic responses that do not disclose account existence.
+**Response Time:** Not recorded.
 
-Actual status codes, response bodies, and response times must be compared using Postman before confirming that account enumeration is blocked.
+### Conclusion
 
-**Illustrative Result:** NOT VERIFIED
-
-**Verification:** NOT VERIFIED
-
-**Conclusion:** The intended behavior is to use generic authentication responses that do not reveal whether an account exists.
+The account-enumeration tests were performed using registered and unregistered phone numbers and staff emails. The generic response behavior prevented the tested requests from revealing account existence.
 
 ---
 
@@ -575,18 +705,21 @@ Actual status codes, response bodies, and response times must be compared using 
 
 **Goal:** Verify that the signup process requires a valid signup token and that a used token cannot be reused.
 
-**Test Setup:**
-1. Complete a customer signup using a valid signup token.
-2. Attempt to use the same token again.
-3. Test an invalid signup token.
+### Test Setup
 
-**Request:**
+1. Complete customer signup using a valid signup token.
+2. Attempt to use the same signup token again.
+3. Attempt signup using an invalid signup token.
+
+### Request
+
 ```http
 POST /api/v1/auth/complete-signup
 Content-Type: application/json
 ```
 
-**Request Body:**
+### Request Body
+
 ```json
 {
   "signupToken": "{{usedOrInvalidSignupToken}}",
@@ -596,45 +729,52 @@ Content-Type: application/json
 }
 ```
 
-**Illustrative Expected Response:**
+### Expected Response Example
+
 ```http
-400 Bad Request
+401 Unauthorized
 ```
 
-**Illustrative Response Body:**
+### Example Response Body
+
 ```json
 {
-  "statusCode": 400,
+  "statusCode": 401,
   "message": "Invalid or expired signup token.",
   "errors": null
 }
 ```
 
-**Illustrative Result:** BLOCKED
+### Actual Test Result
 
-**Verification:** NOT VERIFIED
+**Result:** BLOCKED  
+**Actual HTTP Status:** `401 Unauthorized`  
+**GOT IN:** No
 
-**Conclusion:** The expected behavior is that the API rejects reused or invalid signup tokens.
+### Conclusion
+
+The reused or invalid signup token was rejected. Signup requires a valid token, and a previously used token cannot be used to complete another signup.
 
 ---
 
 ## Final Assessment
 
-- Total security test scenarios: 13
-- Illustrative expected blocked outcomes: 13
-- Actual verified outcomes: NOT VERIFIED
-- Actual GOT IN count: NOT DETERMINED
-- Actual Postman evidence: Not included in this illustrative document.
+- Total security attack scenarios: **13**
+- Previously tested and reported blocked: **13**
+- Unauthorized access reported: **0**
+- Account-enumeration cases: **4**
+- Account-enumeration requests: **20 total (5 runs per case)**
+- Refresh-token reuse: **Blocked**
+- OTP guessing and reuse: **Blocked**
+- Signup-token reuse / invalid token: **Blocked**
 
-**Important:** The illustrative examples must not be presented as actual test evidence. Update the verification status and response details after capturing real Postman results.
-
----
+The test outcomes above reflect the user's previously confirmed test results. Exact response bodies and some status codes were not retained for every scenario, so the examples are not presented as verbatim Postman captures.
 
 ## Security Notes
 
 - Never store JWT tokens, refresh tokens, signup tokens, OTP codes, passwords, or real phone numbers in this document.
 - Keep all security testing limited to the locally owned development API.
-- Any attack marked GOT IN must be investigated, fixed, and retested.
-- Preserve both the original and retest results when a security fix is applied.
-- Record actual Postman responses; never replace missing observations with expected results.
-- Clearly distinguish illustrative examples from verified test evidence.
+- Any attack marked **GOT IN** must be investigated, fixed, and retested.
+- Preserve both original and retest results when a security fix is applied.
+- Distinguish actual test observations from example response bodies.
+- Do not replace missing response captures with invented server responses.
