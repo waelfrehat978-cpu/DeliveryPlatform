@@ -1,3 +1,4 @@
+using Microsoft.Data.SqlClient;
 using DeliveryPlatform.Data.Auditing;
 using DeliveryPlatform.Data.Context;
 using DeliveryPlatform.Data.Entities;
@@ -27,19 +28,19 @@ namespace DeliveryPlatform.Service.Services
         private readonly ICurrentUser _currentUser;
 
         public OrderService(
-       DeliveryPlatformDbContext context,
-       IOptions<OrderOptions> orderOptions,
-       IResourceAuthorizationService resourceAuthorization,
-       ICurrentUser currentUser,
-       IClockService clock, IAuditScope auditScope)
+            DeliveryPlatformDbContext context,
+            IOptions<OrderOptions> orderOptions,
+            IResourceAuthorizationService resourceAuthorization,
+            ICurrentUser currentUser,
+            IClockService clock,
+            IAuditScope auditScope)
         {
             _context = context;
             _orderOptions = orderOptions.Value;
             _resourceAuthorization = resourceAuthorization;
             _currentUser = currentUser;
             _clock = clock;
-            _auditScope=auditScope;
-
+            _auditScope = auditScope;
         }
 
         private static readonly Dictionary<OrderStatus, OrderStatus[]> AllowedTransitions = new()
@@ -49,54 +50,37 @@ namespace DeliveryPlatform.Service.Services
                 OrderStatus.Accepted,
                 OrderStatus.Declined
             },
-
             [OrderStatus.Accepted] = new[]
             {
                 OrderStatus.Preparing,
                 OrderStatus.Declined
             },
-
             [OrderStatus.Preparing] = new[]
             {
                 OrderStatus.OutForDelivery,
                 OrderStatus.Declined
             },
             [OrderStatus.OutForDelivery] = new[]
-{
-         OrderStatus.Delivered
-}
-
+            {
+                OrderStatus.Delivered
+            }
         };
+        private static bool IsUniqueConstraintViolation(
+    DbUpdateException exception)
+        {
+            var sqlException =
+                exception.GetBaseException() as SqlException;
+
+            return sqlException != null &&
+                   (sqlException.Number == 2601 ||
+                    sqlException.Number == 2627);
+        }
 
         // Create Order
-
         public async Task<OrderResponseDto> CreateOrderAsync(
-            CreateOrderDto request)
+            CreateOrderDto request,
+            string? idempotencyKey)
         {
-            if (request.Items == null || !request.Items.Any())
-                throw new ValidationException(
-                    "Items",
-                    "Order must contain at least one item.");
-
-            if (!Enum.IsDefined(typeof(PaymentMethod), request.PaymentMethod))
-                throw new ValidationException(
-                    "PaymentMethod",
-                    "Invalid payment method.");
-
-            if (request.Items.Any(i => i.ProductId <= 0))
-                throw new ValidationException(
-                    "Items",
-                    "Product ID must be greater than zero.");
-
-            var productIds = request.Items
-                .Select(i => i.ProductId)
-                .ToList();
-
-            if (productIds.Distinct().Count() != productIds.Count)
-                throw new ValidationException(
-                    "Items",
-                    "Duplicate products are not allowed.");
-            // Only Customers can create orders.
             if (_currentUser.Role != UserRole.Customer)
             {
                 throw new ForbiddenException(
@@ -110,20 +94,118 @@ namespace DeliveryPlatform.Service.Services
             }
 
             int customerId = _currentUser.CustomerId.Value;
+
             await _resourceAuthorization.EnsureCustomerAccessAsync(
                 customerId);
 
+            if (idempotencyKey != null &&
+                (string.IsNullOrWhiteSpace(idempotencyKey) ||
+                 idempotencyKey.Length > 100))
+            {
+                throw new ValidationException(
+                    "Idempotency-Key",
+                    "Idempotency key must be between 1 and 100 characters.");
+            }
+
             await using var transaction =
                 await _context.Database.BeginTransactionAsync(
-                    IsolationLevel.Serializable);
+                    IsolationLevel.ReadCommitted);
 
             try
             {
+                // Lock requests using the same customer and key.
+                if (idempotencyKey != null)
+                {
+                    var sequenceConnection = _context.Database.GetDbConnection();
+
+                    await using var lockCommand = sequenceConnection.CreateCommand();
+
+                    lockCommand.Transaction =
+                        transaction.GetDbTransaction();
+
+                    lockCommand.CommandText = """
+                        DECLARE @result int;
+
+                        EXEC @result = sys.sp_getapplock
+                            @Resource = @Resource,
+                            @LockMode = 'Exclusive',
+                            @LockOwner = 'Transaction',
+                            @LockTimeout = 10000;
+
+                        SELECT @result;
+                        """;
+
+                    var resourceParameter = lockCommand.CreateParameter();
+                    resourceParameter.ParameterName = "@Resource";
+                    resourceParameter.Value =
+                        $"OrderIdempotency:{customerId}:{idempotencyKey}";
+
+                    lockCommand.Parameters.Add(resourceParameter);
+
+                    var lockResult = Convert.ToInt32(
+                        await lockCommand.ExecuteScalarAsync());
+
+                    if (lockResult < 0)
+                    {
+                        throw new BusinessRuleException(
+                            "Could not acquire the idempotency lock. Please retry.");
+                    }
+
+                    var existingOrder = await _context.Orders
+                        .AsNoTracking()
+                        .Include(o => o.OrderLines)
+                        .FirstOrDefaultAsync(o =>
+                            o.CustomerId == customerId &&
+                            o.IdempotencyKey == idempotencyKey);
+
+                    if (existingOrder != null)
+                    {
+                        await transaction.CommitAsync();
+
+                        return MapOrderToResponse(existingOrder);
+                    }
+                }
+
+                // Validate request after checking the existing key.
+                if (request.Items == null || !request.Items.Any())
+                {
+                    throw new ValidationException(
+                        "Items",
+                        "Order must contain at least one item.");
+                }
+
+                if (!Enum.IsDefined(typeof(PaymentMethod), request.PaymentMethod))
+                {
+                    throw new ValidationException(
+                        "PaymentMethod",
+                        "Invalid payment method.");
+                }
+
+                if (request.Items.Any(i => i.ProductId <= 0))
+                {
+                    throw new ValidationException(
+                        "Items",
+                        "Product ID must be greater than zero.");
+                }
+
+                var productIds = request.Items
+                    .Select(i => i.ProductId)
+                    .ToList();
+
+                if (productIds.Distinct().Count() != productIds.Count)
+                {
+                    throw new ValidationException(
+                        "Items",
+                        "Duplicate products are not allowed.");
+                }
+
                 var storeExists = await _context.Stores
                     .AnyAsync(s => s.Id == request.StoreId);
 
                 if (!storeExists)
+                {
                     throw new NotFoundException("Store not found.");
+                }
 
                 var addressExists = await _context.Addresses
                     .AnyAsync(a =>
@@ -131,18 +213,32 @@ namespace DeliveryPlatform.Service.Services
                         a.CustomerId == customerId);
 
                 if (!addressExists)
+                {
                     throw new NotFoundException(
                         $"Address {request.AddressId} was not found for customer {customerId}.");
+                }
 
-                var products = await _context.Products
-                    .Where(p =>
-                        productIds.Contains(p.Id) &&
-                        p.StoreId == request.StoreId)
-                    .ToListAsync();
+                var products = new List<Product>();
 
-                if (products.Count != productIds.Count)
-                    throw new NotFoundException(
-                        "One or more products were not found in this store.");
+                foreach (var productId in productIds.OrderBy(id => id))
+                {
+                    var product = await _context.Products
+                        .FromSqlInterpolated($"""
+                            SELECT *
+                            FROM dbo.Product WITH (UPDLOCK, ROWLOCK)
+                            WHERE Id = {productId}
+                              AND StoreId = {request.StoreId}
+                            """)
+                        .FirstOrDefaultAsync();
+
+                    if (product == null)
+                    {
+                        throw new NotFoundException(
+                            "One or more products were not found in this store.");
+                    }
+
+                    products.Add(product);
+                }
 
                 decimal subtotal = 0;
 
@@ -152,8 +248,10 @@ namespace DeliveryPlatform.Service.Services
                         p => p.Id == item.ProductId);
 
                     if (product.StockQuantity < item.Quantity)
+                    {
                         throw new BusinessRuleException(
                             $"Insufficient stock for {product.Name}.");
+                    }
 
                     subtotal += product.Price * item.Quantity;
                 }
@@ -171,7 +269,8 @@ namespace DeliveryPlatform.Service.Services
 
                 if (currentTransaction != null)
                 {
-                    command.Transaction = currentTransaction.GetDbTransaction();
+                    command.Transaction =
+                        currentTransaction.GetDbTransaction();
                 }
 
                 var sequenceResult = await command.ExecuteScalarAsync();
@@ -195,26 +294,16 @@ namespace DeliveryPlatform.Service.Services
                     Subtotal = subtotal,
                     DeliveryFee = deliveryFee,
                     Total = subtotal + deliveryFee,
-                    PaymentMethod = request.PaymentMethod
+                    PaymentMethod = request.PaymentMethod,
+                    IdempotencyKey = idempotencyKey
                 };
-
-                foreach (var item in request.Items)
+                foreach (var item in request.Items.OrderBy(i => i.ProductId))
                 {
-                    var product = products.First(
-                        p => p.Id == item.ProductId);
+                    var product = products.First(p => p.Id == item.ProductId);
 
-                    order.OrderLines.Add(new OrderLine
-                    {
-                        Order = order,
-                        ProductId = product.Id,
-                        ProductName = product.Name,
-                        Quantity = item.Quantity,
-                        UnitPrice = product.Price
-                    });
-
+                    // Keep your existing validation and stock-decrement code here.
                     product.StockQuantity -= item.Quantity;
                 }
-
                 _context.Orders.Add(order);
 
                 _context.OrderStatusHistories.Add(
@@ -232,6 +321,26 @@ namespace DeliveryPlatform.Service.Services
 
                 return MapOrderToResponse(order);
             }
+            catch (DbUpdateException ex)
+        when (idempotencyKey != null &&
+              IsUniqueConstraintViolation(ex))
+            {
+                await transaction.RollbackAsync();
+
+                var existingOrder = await _context.Orders
+                    .AsNoTracking()
+                    .Include(o => o.OrderLines)
+                    .FirstOrDefaultAsync(o =>
+                        o.CustomerId == customerId &&
+                        o.IdempotencyKey == idempotencyKey);
+
+                if (existingOrder != null)
+                {
+                    return MapOrderToResponse(existingOrder);
+                }
+
+                throw;
+            }
             catch
             {
                 await transaction.RollbackAsync();
@@ -243,9 +352,11 @@ namespace DeliveryPlatform.Service.Services
         public async Task<OrderDetailsDto> GetOrderByIdAsync(int orderId)
         {
             if (orderId <= 0)
+            {
                 throw new ValidationException(
                     "orderId",
                     "Order ID must be greater than 0.");
+            }
 
             await _resourceAuthorization.EnsureOrderAccessAsync(orderId);
 
@@ -259,8 +370,10 @@ namespace DeliveryPlatform.Service.Services
                 .FirstOrDefaultAsync(o => o.Id == orderId);
 
             if (order == null)
+            {
                 throw new NotFoundException(
                     $"Order {orderId} was not found.");
+            }
 
             return new OrderDetailsDto
             {
@@ -322,16 +435,19 @@ namespace DeliveryPlatform.Service.Services
             int pageSize)
         {
             if (customerId <= 0)
+            {
                 throw new ValidationException(
                     "customerId",
                     "Customer ID must be greater than 0.");
+            }
 
             if (page < 1 || pageSize < 1 || pageSize > 100)
+            {
                 throw new ValidationException(
                     "page",
                     "Invalid pagination values.");
+            }
 
-            // Customers can only access their own orders.
             if (_currentUser.Role == UserRole.Customer)
             {
                 if (!_currentUser.CustomerId.HasValue)
@@ -388,14 +504,18 @@ namespace DeliveryPlatform.Service.Services
             UpdateOrderStatusDto request)
         {
             if (orderId <= 0)
+            {
                 throw new ValidationException(
                     "orderId",
                     "Order ID must be greater than 0.");
+            }
 
             if (!Enum.IsDefined(typeof(OrderStatus), request.Status))
+            {
                 throw new ValidationException(
                     "Status",
                     "Invalid order status.");
+            }
 
             await using var transaction =
                 await _context.Database.BeginTransactionAsync(
@@ -410,7 +530,9 @@ namespace DeliveryPlatform.Service.Services
                     .FirstOrDefaultAsync(o => o.Id == orderId);
 
                 if (order == null)
+                {
                     throw new NotFoundException("Order not found.");
+                }
 
                 if (_currentUser.Role != UserRole.Admin)
                 {
@@ -422,34 +544,35 @@ namespace DeliveryPlatform.Service.Services
                     if (!allowedStatuses.Contains(request.Status))
                     {
                         var allowedText = allowedStatuses.Length == 0
-    ? "nothing, because this status is final"
-    : string.Join(", ", allowedStatuses);
+                            ? "nothing, because this status is final"
+                            : string.Join(", ", allowedStatuses);
 
                         throw new BusinessRuleException(
                             $"Cannot change order status from {order.Status} to {request.Status}. Allowed: {allowedText}.");
                     }
                 }
+
                 using (_auditScope.Enable())
                 {
-                    // Return stock when the order is declined or cancelled.
                     var oldStatus = order.Status;
 
-                if ((request.Status == OrderStatus.Declined ||
-                     request.Status == OrderStatus.Cancelled) &&
-                    (oldStatus == OrderStatus.Pending ||
-                     oldStatus == OrderStatus.Accepted ||
-                     oldStatus == OrderStatus.Preparing))
-                {
-                    foreach (var line in order.OrderLines)
+                    if ((request.Status == OrderStatus.Declined ||
+                         request.Status == OrderStatus.Cancelled) &&
+                        (oldStatus == OrderStatus.Pending ||
+                         oldStatus == OrderStatus.Accepted ||
+                         oldStatus == OrderStatus.Preparing))
                     {
-                        var product = await _context.Products
-                            .FirstOrDefaultAsync(p => p.Id == line.ProductId);
+                        foreach (var line in order.OrderLines)
+                        {
+                            var product = await _context.Products
+                                .FirstOrDefaultAsync(p => p.Id == line.ProductId);
 
-                        if (product != null)
-                            product.StockQuantity += line.Quantity;
+                            if (product != null)
+                            {
+                                product.StockQuantity += line.Quantity;
+                            }
+                        }
                     }
-                }
-              
 
                     order.Status = request.Status;
 
@@ -464,6 +587,7 @@ namespace DeliveryPlatform.Service.Services
 
                     await _context.SaveChangesAsync();
                 }
+
                 await transaction.CommitAsync();
 
                 return MapOrderToResponse(order);
@@ -476,8 +600,7 @@ namespace DeliveryPlatform.Service.Services
         }
 
         // Mapping
-        private static OrderResponseDto MapOrderToResponse(
-            Order order)
+        private static OrderResponseDto MapOrderToResponse(Order order)
         {
             return new OrderResponseDto
             {

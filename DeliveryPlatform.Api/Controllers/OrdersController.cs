@@ -19,20 +19,21 @@ namespace DeliveryPlatform.Api.Controllers
             _orderService = orderService;
             _auditHistoryService = auditHistoryService;
         }
-
         [Authorize(Roles = "Customer")]
         [HttpPost]
         public async Task<IActionResult> CreateOrder(
-            [FromBody] CreateOrderDto request)
+            [FromBody] CreateOrderDto request,
+            [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey)
         {
-            var result = await _orderService.CreateOrderAsync(request);
+            var result = await _orderService.CreateOrderAsync(
+                request,
+                idempotencyKey);
 
             return CreatedAtAction(
                 nameof(GetOrderById),
                 new { orderId = result.Id },
                 result);
         }
-
         [Authorize(Roles = "Customer,Partner,Admin")]
         [HttpGet("{orderId:int}")]
         public async Task<IActionResult> GetOrderById(int orderId)

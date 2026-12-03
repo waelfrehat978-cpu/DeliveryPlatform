@@ -505,6 +505,10 @@ namespace DeliveryPlatform.Data.Migrations
                         .HasPrecision(10, 2)
                         .HasColumnType("decimal(10,2)");
 
+                    b.Property<string>("IdempotencyKey")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("bit");
 
@@ -540,12 +544,14 @@ namespace DeliveryPlatform.Data.Migrations
 
                     b.HasIndex("AddressId");
 
-                    b.HasIndex("CustomerId");
-
                     b.HasIndex("OrderCode")
                         .IsUnique();
 
                     b.HasIndex("StoreId");
+
+                    b.HasIndex("CustomerId", "IdempotencyKey")
+                        .IsUnique()
+                        .HasFilter("[IdempotencyKey] IS NOT NULL");
 
                     b.ToTable("Order", null, t =>
                         {

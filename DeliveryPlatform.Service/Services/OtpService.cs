@@ -92,59 +92,79 @@ public class OtpService : IOtpService
             phoneNumber,
             $"Your verification code is: {code}");
     }
-
-    // 2. Verify OTP
+    //2 VerifyCodeAsync
     public async Task<(User? User, string? SignupToken)> VerifyCodeAsync(
-    string phoneNumber,
-    string code)
+       string phoneNumber,
+       string code)
     {
-        var otp = await _context.OtpCodes
+        var now = _clock.UtcNow;
+
+        // 1. Get the latest OTP ID for this phone.
+        var otpId = await _context.OtpCodes
             .Where(o => o.PhoneNumber == phoneNumber)
             .OrderByDescending(o => o.CreatedAtUtc)
+            .Select(o => o.Id)
             .FirstOrDefaultAsync();
 
-        if (otp == null ||
-            otp.IsUsed ||
-              otp.ExpiresAtUtc <= _clock.UtcNow ||
-            otp.WrongAttempts >= _otpOptions.MaxWrongTries)
+        if (otpId == 0)
         {
             throw new UnauthorizedException(
                 "Invalid or expired code.");
         }
 
-        if (string.IsNullOrWhiteSpace(code) ||
-            code.Length != 6 ||
-            !code.All(char.IsAsciiDigit) ||
-            otp.Code != code)
-        {
-            otp.WrongAttempts++;
-
-            await _context.SaveChangesAsync();
-
-            throw new UnauthorizedException(
-                "Invalid or expired code.");
-        }
-
-        otp.IsUsed = true;
-        otp.VerifiedAtUtc = _clock.UtcNow;
-
+        // 2. Find the user.
         var user = await _context.Users
             .FirstOrDefaultAsync(u =>
                 u.PhoneNumber == phoneNumber);
+
         string? signupToken = null;
+        string? signupTokenHash = null;
 
         if (user == null)
         {
             signupToken = SecureToken.Create();
-
-            otp.SignupTokenHash = SecureToken.Hash(signupToken);
+            signupTokenHash = SecureToken.Hash(signupToken);
         }
 
-        await _context.SaveChangesAsync();
+        // 3. Try to consume the OTP atomically.
+        // Only one concurrent request can change IsUsed from false to true.
+        var consumedRows = await _context.OtpCodes
+            .Where(o =>
+                o.Id == otpId &&
+                o.Code == code &&
+                !o.IsUsed &&
+                o.ExpiresAtUtc > now &&
+                o.WrongAttempts < _otpOptions.MaxWrongTries)//إذا وصل العداد إلى 5، الطلبات التالية ما بتقدر تزيده أو تتجاوز الحد.
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(o => o.IsUsed, true)
+                .SetProperty(o => o.VerifiedAtUtc, now)
+                .SetProperty(o => o.SignupTokenHash, signupTokenHash)
+                .SetProperty(o => o.UpdatedAtUtc, now));
 
-        return (user, signupToken);
+        if (consumedRows == 1)
+        {
+            return (user, signupToken);
+        }
+
+        // 4. If consuming failed, atomically count a wrong attempt.
+        // The condition prevents attempts after the limit or after OTP is used.
+        var wrongAttemptRows = await _context.OtpCodes
+            .Where(o =>
+                o.Id == otpId &&
+                !o.IsUsed &&
+                o.ExpiresAtUtc > now &&
+                o.WrongAttempts < _otpOptions.MaxWrongTries)
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(
+                    o => o.WrongAttempts,
+                    o => o.WrongAttempts + 1)
+                .SetProperty(o => o.UpdatedAtUtc, now));
+
+        // Regardless of whether the wrong attempt was counted,
+        // the request is rejected.
+        throw new UnauthorizedException(
+            "Invalid or expired code.");
     }
-
     // 3. Complete Customer Signup
 
     public async Task<User> CompleteSignupAsync(

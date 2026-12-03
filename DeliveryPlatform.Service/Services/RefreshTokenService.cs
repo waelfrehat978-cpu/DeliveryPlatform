@@ -50,6 +50,7 @@ public class RefreshTokenService : IRefreshTokenService
         };
     }
 
+
     public async Task<TokenResponseDto> RefreshAsync(string refreshToken)
     {
         var tokenHash = SecureToken.Hash(refreshToken);
@@ -63,16 +64,16 @@ public class RefreshTokenService : IRefreshTokenService
 
         var now = _clock.UtcNow;
 
+        // The token was already revoked when this request first read it.
+        // This is a real reuse attempt, so revoke the user's token family.
         if (storedToken.RevokedAtUtc.HasValue)
         {
-            var userTokens = await _context.RefreshTokens
-                .Where(rt => rt.UserId == storedToken.UserId)
-                .ToListAsync();
-
-            foreach (var token in userTokens)
-                token.RevokedAtUtc ??= now;
-
-            await _context.SaveChangesAsync();
+            await _context.RefreshTokens
+                .Where(rt => rt.UserId == storedToken.UserId &&
+                             !rt.RevokedAtUtc.HasValue)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(rt => rt.RevokedAtUtc, now)
+                    .SetProperty(rt => rt.UpdatedAtUtc, now));
 
             throw new UnauthorizedException("Refresh token reuse detected.");
         }
@@ -94,12 +95,30 @@ public class RefreshTokenService : IRefreshTokenService
 
         _context.RefreshTokens.Add(newTokenEntity);
 
+        // Insert the replacement token inside the transaction.
         await _context.SaveChangesAsync();
 
-        storedToken.RevokedAtUtc = now;
-        storedToken.ReplacedByTokenId = newTokenEntity.Id;
+        // Atomically claim the old token.
+        // Only one concurrent request can update this row.
+        var claimedRows = await _context.RefreshTokens
+            .Where(rt => rt.Id == storedToken.Id &&
+                         rt.TokenHash == tokenHash &&
+                         !rt.RevokedAtUtc.HasValue &&
+                         rt.ExpiresAtUtc > now)
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(rt => rt.RevokedAtUtc, now)
+                .SetProperty(rt => rt.ReplacedByTokenId, newTokenEntity.Id)
+                .SetProperty(rt => rt.UpdatedAtUtc, now));
 
-        await _context.SaveChangesAsync();
+        if (claimedRows == 0)
+        {
+            // This request read a live token, but another concurrent
+            // request claimed it first. Roll back our new token.
+            await transaction.RollbackAsync();
+
+            throw new UnauthorizedException(
+                "Refresh token was already used.");
+        }
 
         await transaction.CommitAsync();
 

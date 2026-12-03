@@ -5,8 +5,9 @@ namespace DeliveryPlatform.Data.Entities
     [AuditedIn(typeof(OrderAuditTrail))]
     public class Order : BaseEntity
     {
-        public string OrderCode { get; set; } = string.Empty;
 
+        public string OrderCode { get; set; } = string.Empty;
+        public string? IdempotencyKey { get; set; }
         public int CustomerId { get; set; }
 
         public Customer Customer { get; set; } = null!;
