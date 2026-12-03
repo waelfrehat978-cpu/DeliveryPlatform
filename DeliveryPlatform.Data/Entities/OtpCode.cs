@@ -6,6 +6,7 @@ public class OtpCode : BaseEntity
     public string PhoneNumber { get; set; } = string.Empty;
 
     public string Code { get; set; } = string.Empty;
+    public DateTime? SignupTokenExpiresAtUtc { get; set; }
     public DateTime? VerifiedAtUtc { get; set; }
     public string? SignupTokenHash { get; set; }
     public bool IsSignupCompleted { get; set; }

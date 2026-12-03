@@ -772,6 +772,9 @@ namespace DeliveryPlatform.Data.Migrations
                         .HasMaxLength(15)
                         .HasColumnType("nvarchar(15)");
 
+                    b.Property<DateTime?>("SignupTokenExpiresAtUtc")
+                        .HasColumnType("datetime2");
+
                     b.Property<string>("SignupTokenHash")
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");

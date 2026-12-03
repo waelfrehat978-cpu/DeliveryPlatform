@@ -799,20 +799,22 @@ No verified GOT IN or BLOCKED count is claimed in this documentation.
 ---
 
 ## Part 7 – Reflection
-
 ### 1. Hardest Problem
 
-**TODO: Describe the hardest problem you faced during Day 2.**
 
-**أصعب مشكلة:** TODO – اكتب المشكلة التي واجهتك فعلياً أثناء تنفيذ Day 2.
+
+The hardest part of Day 2 was understanding how the authentication 
+system works as a whole, separating its responsibilities into clear components, 
+and connecting those components correctly. This included understanding the relationship 
+between Users, Customers, Partners, and Stores, as well as how registration, login,
+JWT access tokens, refresh tokens, and authorization work together.
 
 ### 2. What Would You Do Differently?
 
-**TODO: Describe one thing you would do differently if you repeated Day 2.**
 
-**ما الشيء الذي ستفعله بطريقة مختلفة؟** TODO – اكتب شيئاً واحداً كنت ستفعله بطريقة مختلفة لو أعدت تنفيذ Day 2.
-
----
+If I repeated Day 2, I would spend more time planning the authentication system before writing the code. 
+I would first define the responsibilities of each component and understand how Users, Customers, Partners,
+and Stores are related. This would make implementation clearer and reduce the need for changes later.
 
 ## Final Day 2 Status
 

@@ -43,7 +43,7 @@ namespace DeliveryPlatform.Api.Controllers
 
             return Ok(store);
         }
-        [Authorize(Roles = "Partner,Admin")]
+        [Authorize(Roles = "Admin")]
         [HttpPost]
         public async Task<IActionResult> CreateStore(
     [FromBody] CreateStoreDto request)
@@ -65,7 +65,7 @@ namespace DeliveryPlatform.Api.Controllers
 
             return NoContent();
         }
-        [Authorize(Roles = "Partner,Admin")]
+        [Authorize(Roles = "Admin")]
         [HttpDelete("{id:int}")]
         public async Task<IActionResult> DeleteStore(int id)
         {
@@ -73,7 +73,7 @@ namespace DeliveryPlatform.Api.Controllers
 
             return NoContent();
         }
-        [Authorize(Roles = "Partner,Admin")]
+        [Authorize(Roles = "Admin")]
         [HttpGet("{id:int}/history")]
         public async Task<IActionResult> GetStoreHistory(
     int id,

@@ -76,6 +76,14 @@ namespace DeliveryPlatform.Service.Services
                     sqlException.Number == 2627);
         }
 
+        private static bool IsDuplicateOrderCode(DbUpdateException exception)
+        {
+            var isUniqueViolation = IsUniqueConstraintViolation(exception);
+            var message = exception.GetBaseException().Message;
+
+            return isUniqueViolation && message.Contains("IX_Order_OrderCode");
+        }
+
         // Create Order
         public async Task<OrderResponseDto> CreateOrderAsync(
             CreateOrderDto request,
@@ -258,31 +266,7 @@ namespace DeliveryPlatform.Service.Services
 
                 decimal deliveryFee = _orderOptions.DeliveryFee;
 
-                var connection = _context.Database.GetDbConnection();
-
-                await using var command = connection.CreateCommand();
-
-                command.CommandText =
-                    "SELECT NEXT VALUE FOR dbo.OrderCodeSequence;";
-
-                var currentTransaction = _context.Database.CurrentTransaction;
-
-                if (currentTransaction != null)
-                {
-                    command.Transaction =
-                        currentTransaction.GetDbTransaction();
-                }
-
-                var sequenceResult = await command.ExecuteScalarAsync();
-
-                var sequenceNumber = Convert.ToInt64(sequenceResult);
-                var date = _clock.UtcNow;
-
-                var randomPart = RandomNumberGenerator.GetInt32(
-                    0, 100_000);
-
-                var orderCode =
-                    $"{date:yyMM}{randomPart:D5}{sequenceNumber % 1000:D3}";
+                var orderCode = await CreateOrderCodeAsync();
 
                 var order = new Order
                 {
@@ -301,7 +285,15 @@ namespace DeliveryPlatform.Service.Services
                 {
                     var product = products.First(p => p.Id == item.ProductId);
 
-                    // Keep your existing validation and stock-decrement code here.
+                    order.OrderLines.Add(new OrderLine
+                    {
+                        Order = order,
+                        ProductId = product.Id,
+                        ProductName = product.Name,
+                        Quantity = item.Quantity,
+                        UnitPrice = product.Price
+                    });
+                  
                     product.StockQuantity -= item.Quantity;
                 }
                 _context.Orders.Add(order);
@@ -314,8 +306,19 @@ namespace DeliveryPlatform.Service.Services
                         OldStatus = null,
                         Note = "Order created."
                     });
-
-                await _context.SaveChangesAsync();
+              
+                for (var attempt = 1; ; attempt++)
+                {
+                    try
+                    {
+                        await _context.SaveChangesAsync();
+                        break;
+                    }
+                    catch (DbUpdateException ex) when (IsDuplicateOrderCode(ex) && attempt != 3)
+                    {
+                        order.OrderCode = await CreateOrderCodeAsync();
+                    }
+                }
 
                 await transaction.CommitAsync();
 
@@ -346,6 +349,35 @@ namespace DeliveryPlatform.Service.Services
                 await transaction.RollbackAsync();
                 throw;
             }
+        }
+
+        // Builds a new order code from the date, a random part and the sequence.
+        private async Task<string> CreateOrderCodeAsync()
+        {
+            var connection = _context.Database.GetDbConnection();
+
+            await using var command = connection.CreateCommand();
+
+            command.CommandText =
+                "SELECT NEXT VALUE FOR dbo.OrderCodeSequence;";
+
+            var currentTransaction = _context.Database.CurrentTransaction;
+
+            if (currentTransaction != null)
+            {
+                command.Transaction =
+                    currentTransaction.GetDbTransaction();
+            }
+
+            var sequenceResult = await command.ExecuteScalarAsync();
+
+            var sequenceNumber = Convert.ToInt64(sequenceResult);
+            var date = _clock.UtcNow;
+
+            var randomPart = RandomNumberGenerator.GetInt32(
+                0, 100_000);
+
+            return $"{date:yyMM}{randomPart:D5}{sequenceNumber % 1000:D3}";
         }
 
         // Get Order By Id
