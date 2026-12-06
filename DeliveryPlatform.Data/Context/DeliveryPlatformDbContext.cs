@@ -52,6 +52,7 @@ public class DeliveryPlatformDbContext : DbContext
         => Set<OrderStatusHistory>();
     public DbSet<OtpCode> OtpCodes => Set<OtpCode>();
     public DbSet<User> Users => Set<User>();
+    public DbSet<DailyReport> DailyReports => Set<DailyReport>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
