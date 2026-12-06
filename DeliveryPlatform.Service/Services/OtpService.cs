@@ -138,8 +138,13 @@ public class OtpService : IOtpService
             .ExecuteUpdateAsync(setters => setters
                 .SetProperty(o => o.IsUsed, true)
                 .SetProperty(o => o.VerifiedAtUtc, now)
-                .SetProperty(o => o.SignupTokenHash, signupTokenHash)
-                .SetProperty(o => o.UpdatedAtUtc, now));
+               .SetProperty(o => o.SignupTokenHash, signupTokenHash)
+.SetProperty(
+    o => o.SignupTokenExpiresAtUtc,
+    signupTokenHash == null
+        ? (DateTime?)null
+        : now.AddMinutes(_otpOptions.SignupTokenExpiryMinutes))
+.SetProperty(o => o.UpdatedAtUtc, now));
 
         if (consumedRows == 1)
         {
@@ -219,10 +224,8 @@ public class OtpService : IOtpService
                 o.SignupTokenHash == tokenHash &&
                 o.VerifiedAtUtc != null &&
                 o.IsUsed &&
-                !o.IsSignupCompleted &&
-                o.ExpiresAtUtc > now &&
-                o.VerifiedAtUtc >= now.AddMinutes(
-                    -_otpOptions.ExpiryMinutes));
+                !o.IsSignupCompleted && o.SignupTokenExpiresAtUtc > now)
+              ;
 
         if (otp == null)
         {

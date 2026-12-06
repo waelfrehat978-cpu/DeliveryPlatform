@@ -10,6 +10,7 @@
     <File Path="docs/day-02.md" />
     <File Path="docs/day-03-concurrency.md" />
     <File Path="docs/day-03-incidents.md" />
+    <File Path="LoadTesterCode.md" />
   </Folder>
   <Folder Name="/Solution Items/">
     <File Path="README.md" />
