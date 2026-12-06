@@ -1,3 +1,4 @@
+
 using Microsoft.Data.SqlClient;
 using DeliveryPlatform.Data.Auditing;
 using DeliveryPlatform.Data.Context;
@@ -26,6 +27,7 @@ namespace DeliveryPlatform.Service.Services
         private readonly OrderOptions _orderOptions;
         private readonly IResourceAuthorizationService _resourceAuthorization;
         private readonly ICurrentUser _currentUser;
+
 
         public OrderService(
             DeliveryPlatformDbContext context,
@@ -65,8 +67,9 @@ namespace DeliveryPlatform.Service.Services
                 OrderStatus.Delivered
             }
         };
+
         private static bool IsUniqueConstraintViolation(
-    DbUpdateException exception)
+            DbUpdateException exception)
         {
             var sqlException =
                 exception.GetBaseException() as SqlException;
@@ -76,12 +79,16 @@ namespace DeliveryPlatform.Service.Services
                     sqlException.Number == 2627);
         }
 
-        private static bool IsDuplicateOrderCode(DbUpdateException exception)
+        private static bool IsDuplicateOrderCode(
+            DbUpdateException exception)
         {
-            var isUniqueViolation = IsUniqueConstraintViolation(exception);
+            var isUniqueViolation =
+                IsUniqueConstraintViolation(exception);
+
             var message = exception.GetBaseException().Message;
 
-            return isUniqueViolation && message.Contains("IX_Order_OrderCode");
+            return isUniqueViolation &&
+                   message.Contains("IX_Order_OrderCode");
         }
 
         // Create Order
@@ -124,9 +131,11 @@ namespace DeliveryPlatform.Service.Services
                 // Lock requests using the same customer and key.
                 if (idempotencyKey != null)
                 {
-                    var sequenceConnection = _context.Database.GetDbConnection();
+                    var sequenceConnection =
+                        _context.Database.GetDbConnection();
 
-                    await using var lockCommand = sequenceConnection.CreateCommand();
+                    await using var lockCommand =
+                        sequenceConnection.CreateCommand();
 
                     lockCommand.Transaction =
                         transaction.GetDbTransaction();
@@ -143,7 +152,9 @@ namespace DeliveryPlatform.Service.Services
                         SELECT @result;
                         """;
 
-                    var resourceParameter = lockCommand.CreateParameter();
+                    var resourceParameter =
+                        lockCommand.CreateParameter();
+
                     resourceParameter.ParameterName = "@Resource";
                     resourceParameter.Value =
                         $"OrderIdempotency:{customerId}:{idempotencyKey}";
@@ -182,7 +193,9 @@ namespace DeliveryPlatform.Service.Services
                         "Order must contain at least one item.");
                 }
 
-                if (!Enum.IsDefined(typeof(PaymentMethod), request.PaymentMethod))
+                if (!Enum.IsDefined(
+                    typeof(PaymentMethod),
+                    request.PaymentMethod))
                 {
                     throw new ValidationException(
                         "PaymentMethod",
@@ -281,9 +294,11 @@ namespace DeliveryPlatform.Service.Services
                     PaymentMethod = request.PaymentMethod,
                     IdempotencyKey = idempotencyKey
                 };
+
                 foreach (var item in request.Items.OrderBy(i => i.ProductId))
                 {
-                    var product = products.First(p => p.Id == item.ProductId);
+                    var product = products.First(
+                        p => p.Id == item.ProductId);
 
                     order.OrderLines.Add(new OrderLine
                     {
@@ -293,9 +308,10 @@ namespace DeliveryPlatform.Service.Services
                         Quantity = item.Quantity,
                         UnitPrice = product.Price
                     });
-                  
+
                     product.StockQuantity -= item.Quantity;
                 }
+
                 _context.Orders.Add(order);
 
                 _context.OrderStatusHistories.Add(
@@ -306,7 +322,7 @@ namespace DeliveryPlatform.Service.Services
                         OldStatus = null,
                         Note = "Order created."
                     });
-              
+
                 for (var attempt = 1; ; attempt++)
                 {
                     try
@@ -314,7 +330,8 @@ namespace DeliveryPlatform.Service.Services
                         await _context.SaveChangesAsync();
                         break;
                     }
-                    catch (DbUpdateException ex) when (IsDuplicateOrderCode(ex) && attempt != 3)
+                    catch (DbUpdateException ex)
+                        when (IsDuplicateOrderCode(ex) && attempt != 3)
                     {
                         order.OrderCode = await CreateOrderCodeAsync();
                     }
@@ -325,8 +342,8 @@ namespace DeliveryPlatform.Service.Services
                 return MapOrderToResponse(order);
             }
             catch (DbUpdateException ex)
-        when (idempotencyKey != null &&
-              IsUniqueConstraintViolation(ex))
+                when (idempotencyKey != null &&
+                      IsUniqueConstraintViolation(ex))
             {
                 await transaction.RollbackAsync();
 
@@ -361,7 +378,8 @@ namespace DeliveryPlatform.Service.Services
             command.CommandText =
                 "SELECT NEXT VALUE FOR dbo.OrderCodeSequence;";
 
-            var currentTransaction = _context.Database.CurrentTransaction;
+            var currentTransaction =
+                _context.Database.CurrentTransaction;
 
             if (currentTransaction != null)
             {
@@ -419,7 +437,8 @@ namespace DeliveryPlatform.Service.Services
                 Total = order.Total,
 
                 CustomerId = order.CustomerId,
-                CustomerName = $"{order.Customer.FirstName} {order.Customer.LastName}",
+                CustomerName =
+                    $"{order.Customer.FirstName} {order.Customer.LastName}",
 
                 StoreId = order.StoreId,
                 StoreName = order.Store.Name,
@@ -461,10 +480,11 @@ namespace DeliveryPlatform.Service.Services
         }
 
         // Get Customer Orders
-        public async Task<PagedResultDto<CustomerOrderSummaryDto>> GetCustomerOrdersAsync(
-            int customerId,
-            int page,
-            int pageSize)
+        public async Task<PagedResultDto<CustomerOrderSummaryDto>>
+            GetCustomerOrdersAsync(
+                int customerId,
+                int page,
+                int pageSize)
         {
             if (customerId <= 0)
             {
@@ -569,7 +589,8 @@ namespace DeliveryPlatform.Service.Services
                 if (_currentUser.Role != UserRole.Admin)
                 {
                     var allowedStatuses = AllowedTransitions.TryGetValue(
-                        order.Status, out var nextStatuses)
+                        order.Status,
+                        out var nextStatuses)
                             ? nextStatuses
                             : Array.Empty<OrderStatus>();
 
@@ -597,7 +618,8 @@ namespace DeliveryPlatform.Service.Services
                         foreach (var line in order.OrderLines)
                         {
                             var product = await _context.Products
-                                .FirstOrDefaultAsync(p => p.Id == line.ProductId);
+                                .FirstOrDefaultAsync(
+                                    p => p.Id == line.ProductId);
 
                             if (product != null)
                             {
@@ -657,6 +679,109 @@ namespace DeliveryPlatform.Service.Services
                         LineTotal = line.Quantity * line.UnitPrice
                     }).ToList()
             };
+        }
+
+        // Decline abandoned pending orders
+        public async Task<int> DeclineAbandonedPendingOrdersAsync()
+        {
+            // تحديد الوقت الذي يفصل بين الطلبات القديمة والجديدة (30 دقيقة)
+            var cutoffTime = _clock.UtcNow.AddMinutes(-30);
+
+            // تحديد حجم كل دفعة حتى لا نحمل جميع الطلبات القديمة دفعة واحدة
+            const int batchSize = 100;
+
+            // حفظ آخر رقم طلب تمت معالجته لاستخدامه في الدفعة التالية
+            var lastOrderId = 0;
+
+            // عدّاد لحساب عدد الطلبات التي تم رفضها بنجاح
+            var declinedCount = 0;
+
+            while (true)
+            {
+                // جلب أرقام 100 طلب كحد أقصى في كل مرة
+                var abandonedOrderIds = await _context.Orders
+                    .Where(o =>
+                        o.Id > lastOrderId &&
+                        o.Status == OrderStatus.Pending &&
+                        o.CreatedAtUtc <= cutoffTime &&
+                        !o.IsDeleted)
+                    .OrderBy(o => o.Id)
+                    .Select(o => o.Id)
+                    .Take(batchSize)
+                    .ToListAsync();
+
+                if (abandonedOrderIds.Count == 0)
+                {
+                    break;
+                }
+
+                lastOrderId = abandonedOrderIds[^1];
+
+                foreach (var orderId in abandonedOrderIds)
+                {
+                    await using var transaction =
+                        await _context.Database.BeginTransactionAsync(
+                            IsolationLevel.Serializable);
+
+                    try
+                    {
+                        var order = await _context.Orders
+                            .Include(o => o.OrderLines)
+                                .ThenInclude(line => line.Product)
+                            .FirstOrDefaultAsync(o =>
+                                o.Id == orderId &&
+                                o.Status == OrderStatus.Pending &&
+                                !o.IsDeleted);
+
+                        if (order is null)
+                        {
+                            await transaction.CommitAsync();
+                            _context.ChangeTracker.Clear();
+                            continue;
+                        }
+
+                        using (_auditScope.Enable())
+                        {
+                            // Restore stock once within this transaction.
+                            foreach (var line in order.OrderLines)
+                            {
+                                if (line.Product is not null)
+                                {
+                                    line.Product.StockQuantity += line.Quantity;
+                                }
+                            }
+
+                          
+
+                            order.Status = OrderStatus.Declined;
+
+                            order.StatusHistory.Add(
+                                new OrderStatusHistory
+                                {
+                                    OldStatus = OrderStatus.Pending,
+                                    Status = OrderStatus.Declined,
+                                    Note = "Automatically declined because the order remained pending for more than 30 minutes."
+                                });
+
+                            await _context.SaveChangesAsync();
+                        }
+
+                        await transaction.CommitAsync();
+
+                        declinedCount++;
+
+                        _context.ChangeTracker.Clear();
+                    }
+                    catch
+                    {
+                        await transaction.RollbackAsync();
+                        _context.ChangeTracker.Clear();
+                        throw;
+                    }
+                }
+            }
+
+            return declinedCount;
         }
     }
 }
