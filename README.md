@@ -339,3 +339,48 @@ Check the API logs for SQL Server deadlock error `1205` when investigating deadl
 - Avoid running `--reseed` against databases containing important data.
 - Configure secure JWT keys and passwords before deployment.
 - Review logging and authentication settings before using the application in a production environment.
+## Accessing the Hangfire Dashboard
+
+The Hangfire Dashboard is available at:
+
+`https://localhost:7195/hangfire`
+
+Access is restricted to Admin users.
+
+### Steps to access the Dashboard
+
+1. Start the API application.
+2. Log in using an Admin account:
+
+   `POST /api/v1/auth/login`
+
+   Include the Admin credentials in the JSON request body.
+
+3. Copy the `accessToken` from the login response.
+4. Create a Hangfire Dashboard session:
+
+   `POST /api/v1/auth/hangfire-session`
+
+   Add the following Authorization header:
+
+   `Authorization: Bearer {accessToken}`
+
+5. Open the Dashboard in your browser:
+
+   `https://localhost:7195/hangfire`
+
+The Dashboard session cookie is created by the session endpoint. The browser uses this cookie to authenticate Dashboard requests.
+
+### Logout
+
+To end the Dashboard session, send:
+
+`POST /api/v1/auth/hangfire-logout`
+
+Use the same Admin Bearer access token.
+
+### Authorization
+
+- Admin users can access the Dashboard.
+- Partner and Customer users cannot create an Admin Dashboard session.
+- Unauthenticated users cannot access the Dashboard.

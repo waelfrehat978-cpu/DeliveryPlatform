@@ -3,6 +3,7 @@ using DeliveryPlatform.Data.Context;
 using DeliveryPlatform.Data.Enums;
 using DeliveryPlatform.Service.DTOs.Reports;
 using DeliveryPlatform.Service.Exceptions;
+using DeliveryPlatform.Service.Helpers;
 using DeliveryPlatform.Service.Interfaces;
 using Microsoft.EntityFrameworkCore;
 
@@ -15,14 +16,15 @@ namespace DeliveryPlatform.Service.Services
         private readonly DeliveryPlatformDbContext _context;
 
         public ReportService(
-       DeliveryPlatformDbContext context,
-       IResourceAuthorizationService resourceAuthorization,
-       IClockService clock)
+            DeliveryPlatformDbContext context,
+            IResourceAuthorizationService resourceAuthorization,
+            IClockService clock)
         {
             _context = context;
             _resourceAuthorization = resourceAuthorization;
             _clock = clock;
         }
+
         public async Task<StoreDashboardDto> GetStoreDashboardAsync(
             int storeId)
         {
@@ -30,24 +32,21 @@ namespace DeliveryPlatform.Service.Services
                 throw new ValidationException(
                     "storeId",
                     "Store ID must be greater than zero.");
+
             await _resourceAuthorization.EnsureStoreAccessAsync(storeId);
-            // Calculate today's start at midnight in Amman timezone, then convert it to UTC.
-            var amman = TimeZoneInfo.FindSystemTimeZoneById(
-                "Asia/Amman");
 
-            var nowUtc = _clock.UtcNow;//الوقت الحالي بتوقيت UTC
+            // Calculate today's start and tomorrow's start using Amman calendar.
+            var nowUtc = _clock.UtcNow;
 
-            var nowInAmman = TimeZoneInfo.ConvertTimeFromUtc(
-                nowUtc,
-                amman);//الوقت الحالي بتوقيت عمّان
+            var todayInAmman = AmmanCalendar.Today(nowUtc);
 
-            var todayStartUtc = TimeZoneInfo.ConvertTimeToUtc(
-                nowInAmman.Date,
-                amman);//بداية اليوم الحالي بتوقيت UTC
+            var todayStartUtc =
+                AmmanCalendar.DayStartUtc(todayInAmman);
 
-            var tomorrowStartUtc = todayStartUtc.AddDays(1);//بداية اليوم التالي بتوقيت UTC
+            var tomorrowStartUtc =
+                AmmanCalendar.DayStartUtc(todayInAmman.AddDays(1));
 
-            var last30DaysStartUtc = nowUtc.AddDays(-30);//	الوقت قبل 30 يومًا
+            var last30DaysStartUtc = nowUtc.AddDays(-30);
 
             // Base query for store orders
             var storeOrdersQuery = _context.Orders

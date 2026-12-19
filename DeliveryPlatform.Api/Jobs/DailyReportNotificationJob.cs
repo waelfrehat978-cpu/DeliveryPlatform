@@ -13,23 +13,27 @@ public class DailyReportNotificationJob
     private readonly DeliveryPlatformDbContext _context;
     private readonly INotificationEngine _notificationEngine;
     private readonly ILogger<DailyReportNotificationJob> _logger;
+    private readonly IClockService _clock;
 
     public DailyReportNotificationJob(
         DeliveryPlatformDbContext context,
         INotificationEngine notificationEngine,
-        ILogger<DailyReportNotificationJob> logger)
+        ILogger<DailyReportNotificationJob> logger,
+        IClockService clock)
     {
         _context = context;
         _notificationEngine = notificationEngine;
         _logger = logger;
+        _clock = clock;
     }
 
     public async Task ExecuteAsync(DateTime reportDate)
     {
-        // جلب تقارير اليوم المطلوب مع بيانات المتجر والـ Partner
         var reports = await _context.DailyReports
             .AsNoTracking()
-            .Where(r => r.ReportDateUtc == reportDate.Date)
+            .Where(r =>
+                r.ReportDate == reportDate.Date &&
+                r.NotificationSentAtUtc == null)
             .Select(r => new
             {
                 Report = r,
@@ -66,7 +70,7 @@ public class DailyReportNotificationJob
             var message = $"""
                 Daily Sales Report
                 Store: {item.StoreName}
-                Report Date: {report.ReportDateUtc:yyyy-MM-dd}
+                Report Date: {report.ReportDate:yyyy-MM-dd}
                 Order Count: {report.OrderCount}
                 Total Revenue: {report.TotalRevenue}
                 Top Selling Product: {report.TopSellingProductName ?? "N/A"}
@@ -78,11 +82,20 @@ public class DailyReportNotificationJob
                 subject,
                 message);
 
+            report.NotificationSentAtUtc = _clock.UtcNow;
+
+            await _context.DailyReports
+                .Where(r => r.Id == report.Id)
+                .ExecuteUpdateAsync(setters =>
+                    setters.SetProperty(
+                        r => r.NotificationSentAtUtc,
+                        report.NotificationSentAtUtc));
+
             sentCount++;
         }
 
         _logger.LogInformation(
-            "Daily report notifications completed for {ReportDate}. Notifications logged: {Count}",
+            "Daily report notifications completed for {ReportDate}. Notifications sent: {Count}",
             reportDate.Date,
             sentCount);
     }

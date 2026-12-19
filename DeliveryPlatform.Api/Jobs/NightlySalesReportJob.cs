@@ -2,7 +2,7 @@
 using DeliveryPlatform.Data.Context;
 using DeliveryPlatform.Data.Entities;
 using DeliveryPlatform.Data.Enums;
-using DeliveryPlatform.Service.Interfaces;
+using DeliveryPlatform.Service.Helpers;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -23,9 +23,10 @@ public class NightlySalesReportJob
 
     public async Task ExecuteAsync(DateTime reportDate)
     {
-        // تحديد بداية ونهاية يوم التقرير بتوقيت UTC
+        // تحديد بداية ونهاية يوم التقرير حسب تقويم عمّان وتحويلهما إلى UTC
         var startDate = reportDate.Date;
-        var endDate = startDate.AddDays(1);
+        var dayStartUtc = AmmanCalendar.DayStartUtc(startDate);
+        var dayEndUtc = AmmanCalendar.DayStartUtc(startDate.AddDays(1));
 
         // جلب جميع المتاجر
         var stores = await _context.Stores
@@ -35,13 +36,14 @@ public class NightlySalesReportJob
 
         foreach (var storeId in stores)
         {
-            // جلب الطلبات المكتملة للمتجر خلال يوم التقرير
+            // جلب جميع الطلبات ما عدا المرفوضة والملغاة
             var orders = _context.Orders
                 .Where(o =>
                     o.StoreId == storeId &&
-                    o.Status == OrderStatus.Delivered &&
-                    o.CreatedAtUtc >= startDate &&
-                    o.CreatedAtUtc < endDate);
+                    o.Status != OrderStatus.Declined &&
+                    o.Status != OrderStatus.Cancelled &&
+                    o.CreatedAtUtc >= dayStartUtc &&
+                    o.CreatedAtUtc < dayEndUtc);
 
             // حساب عدد الطلبات وإجمالي الإيرادات
             var summary = await orders
@@ -59,9 +61,10 @@ public class NightlySalesReportJob
                 join order in _context.Orders
                     on orderLine.OrderId equals order.Id
                 where order.StoreId == storeId
-                    && order.Status == OrderStatus.Delivered
-                    && order.CreatedAtUtc >= startDate
-                    && order.CreatedAtUtc < endDate
+                    && order.Status != OrderStatus.Declined
+                    && order.Status != OrderStatus.Cancelled
+                    && order.CreatedAtUtc >= dayStartUtc
+                    && order.CreatedAtUtc < dayEndUtc
                 group orderLine by new
                 {
                     orderLine.ProductId,
@@ -82,7 +85,7 @@ public class NightlySalesReportJob
             var report = await _context.DailyReports
                 .FirstOrDefaultAsync(r =>
                     r.StoreId == storeId &&
-                    r.ReportDateUtc == startDate);
+                    r.ReportDate == startDate);
 
             // إنشاء التقرير إذا لم يكن موجودًا
             if (report is null)
@@ -90,7 +93,7 @@ public class NightlySalesReportJob
                 report = new DailyReport
                 {
                     StoreId = storeId,
-                    ReportDateUtc = startDate
+                    ReportDate = startDate
                 };
 
                 _context.DailyReports.Add(report);

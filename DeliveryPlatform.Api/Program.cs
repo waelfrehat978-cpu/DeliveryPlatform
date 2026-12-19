@@ -217,7 +217,7 @@ builder.Services.AddScoped<INotificationEngine, LogNotificationEngine>();
 builder.Services.AddScoped<DailyReportNotificationJob>();
 builder.Services.AddScoped<NightlySalesReportOrchestratorJob>();
 builder.Services.AddHostedService<StatusHeartbeatService>();
-
+builder.Services.AddScoped<OtpTextJob>();
 // Register DataSeeder
 builder.Services.AddScoped<IDataSeeder, DataSeeder>();
 builder.Services.AddScoped<RefreshTokenCleanupJob>();
@@ -238,6 +238,8 @@ using (var scope = app.Services.CreateScope())
         {
             TimeZone = TimeZoneInfo.Utc
         });
+
+
 }// تسجيل مهمة تشغيل التقرير اليومي وربطها بالإشعارات
 using (var scope = app.Services.CreateScope())
 {

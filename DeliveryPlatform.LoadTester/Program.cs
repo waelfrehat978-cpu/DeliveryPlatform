@@ -23,10 +23,10 @@ Console.WriteLine("=== PART 6: DEADLOCK TEST ===");
 Console.WriteLine("Enter a valid JWT for each customer.");
 Console.WriteLine();
 
-Console.Write("Customer A (100004) token: ");
+Console.Write($"Customer A ({customerAId}) token: ");
 string customerAToken = Console.ReadLine()?.Trim() ?? "";
 
-Console.Write("Customer B (100005) token: ");
+Console.Write($"Customer B ({customerBId}) token: ");
 string customerBToken = Console.ReadLine()?.Trim() ?? "";
 
 if (string.IsNullOrWhiteSpace(customerAToken) ||
@@ -73,7 +73,7 @@ for (int pair = 1; pair <= pairCount; pair++)
         }
     };
 
-    // Send both orders at the same time.
+    // إرسال الطلبين بالتزامن.
     var taskA = SendOrderAsync(clientA, requestA, "Customer A");
     var taskB = SendOrderAsync(clientB, requestB, "Customer B");
 
@@ -114,18 +114,26 @@ static HttpClient CreateClient(string token)
     return client;
 }
 
-static async Task<(bool Success, string Message)> SendOrderAsync(
-    HttpClient client,
-    object requestBody,
-    string customerName)
+static async Task<(bool Success, string Message)> SendOrderAsync( HttpClient client,object requestBody, string customerName)
 {
     var timer = Stopwatch.StartNew();
 
     try
     {
-        using var response = await client.PostAsJsonAsync(
-            endpoint,
-            requestBody);
+        using var request = new HttpRequestMessage(
+            HttpMethod.Post,
+            endpoint);
+
+        // إنشاء مفتاح GUID مستقل لكل طلب.
+        string idempotencyKey = Guid.NewGuid().ToString();
+
+        request.Headers.Add(
+            "Idempotency-Key",
+            idempotencyKey);
+
+        request.Content = JsonContent.Create(requestBody);
+
+        using var response = await client.SendAsync(request);
 
         timer.Stop();
 
@@ -158,4 +166,6 @@ static async Task<(bool Success, string Message)> SendOrderAsync(
 
         return (false, ex.Message);
     }
+    Console.WriteLine("\nPress any key to exit...");
+    Console.ReadKey();
 }

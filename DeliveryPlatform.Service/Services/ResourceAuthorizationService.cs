@@ -66,24 +66,24 @@ public class ResourceAuthorizationService : IResourceAuthorizationService
         await EnsureStoreAccessAsync(productStoreId.Value);
     }
 
+
     public async Task EnsureCustomerAccessAsync(int customerId)
     {
+        if (!_currentUser.CustomerId.HasValue ||
+            _currentUser.Role != UserRole.Customer ||
+            _currentUser.CustomerId.Value != customerId)
+        {
+            throw new ForbiddenException(
+                "You do not have access to this customer.");
+        }
+
         var customerExists = await _context.Customers
             .AnyAsync(c => c.Id == customerId);
 
         if (!customerExists)
             throw new NotFoundException("Customer not found.");
-
-        if (_currentUser.Role == UserRole.Admin)
-            return;
-
-        if (_currentUser.Role != UserRole.Customer ||
-            _currentUser.CustomerId != customerId)
-        {
-            throw new ForbiddenException(
-                "You do not have access to this customer.");
-        }
     }
+
 
     public async Task EnsureOrderAccessAsync(int orderId)
     {

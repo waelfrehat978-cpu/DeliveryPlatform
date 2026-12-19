@@ -39,9 +39,10 @@ public class RefreshTokenCleanupJob
             .ExecuteDeleteAsync();
         /*
          HasValue: نتأكد أن التوكن ملغى فعلًا.
-AddDays(-7): نرجع 7 أيام من الوقت الحالي.
+        AddDays(-7): نرجع 7 أيام من الوقت الحالي.
 ExecuteDeleteAsync(): يحذف السجلات مباشرة من قاعدة البيانات دون تحميلها إلى الذاكرة.
          */
+
         // تسجيل عدد التوكنات التي تم حذفها
         _logger.LogInformation(
             "Refresh token cleanup completed. Deleted tokens: {Count}",

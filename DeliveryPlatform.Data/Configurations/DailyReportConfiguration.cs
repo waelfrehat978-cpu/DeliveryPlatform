@@ -14,7 +14,7 @@ namespace DeliveryPlatform.Data.Configurations
 
             entity.HasKey(r => r.Id);
 
-            entity.Property(r => r.ReportDateUtc)
+            entity.Property(r => r.ReportDate)
                 .HasColumnType("date")
                 .IsRequired();
 
@@ -23,12 +23,13 @@ namespace DeliveryPlatform.Data.Configurations
 
             entity.Property(r => r.TopSellingProductName)
                 .HasMaxLength(200);
-
+            entity.Property(r => r.NotificationSentAtUtc)
+    .IsRequired(false);
             // منع إنشاء أكثر من تقرير لنفس المتجر في نفس اليوم
             entity.HasIndex(r => new
             {
                 r.StoreId,
-                r.ReportDateUtc
+                r.ReportDate
             })
             .IsUnique();
 
