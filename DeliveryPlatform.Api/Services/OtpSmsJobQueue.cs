@@ -1,7 +1,6 @@
-﻿
-using DeliveryPlatform.Service.Interfaces;
+﻿using DeliveryPlatform.Service.Interfaces;
 using Hangfire;
-
+using DeliveryPlatform.Api.Jobs;
 namespace DeliveryPlatform.Api.Services;
 
 public class OtpSmsJobQueue : IOtpSmsJobQueue
@@ -14,12 +13,10 @@ public class OtpSmsJobQueue : IOtpSmsJobQueue
         _backgroundJobClient = backgroundJobClient;
     }
 
-    public void Enqueue(string phoneNumber, string message)
+    public void Enqueue(int otpCodeId)
     {
-        _backgroundJobClient.Enqueue<ISmsSender>(
-            smsSender => smsSender.SendAsync(
-                phoneNumber,
-                message));
+        _backgroundJobClient.Enqueue<OtpTextJob>(
+            job => job.SendAsync(otpCodeId));
     }
 }
 //Enqueue بتضيف مهمة إلى Hangfire، وHangfire لاحقاً بجيب ISmsSender من Dependency Injection وينفّذ SendAsync من خلال Worker.

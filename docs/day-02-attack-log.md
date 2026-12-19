@@ -693,11 +693,47 @@ Content-Type: application/json
 | Unregistered staff email, wrong password | 5 | Login denied |
 | **Total** | **20** | **Enumeration blocked** |
 
-**Response Time:** Not recorded.
+### Staff Login Response Time Comparison
+
+The staff-login timing test was performed using the same incorrect password for both cases:
+
+- Registered staff email: `partner273@example.com`
+- Unregistered staff email: `nobody@example.com`
+- Incorrect password: `WrongPassword123!`
+
+Each case was tested five times. All ten requests returned:
+
+`401 Unauthorized — Invalid credentials.`
+
+#### Recorded HTTP Response Times
+
+| Attempt | Registered Staff Email | Unregistered Staff Email |
+|---|---:|---:|
+| 1 | 1780.99 ms | 1849.06 ms |
+| 2 | 175.89 ms | 202.22 ms |
+| 3 | 135.35 ms | 131.96 ms |
+| 4 | 100.28 ms | 100.47 ms |
+| 5 | 131.88 ms | 139.71 ms |
+
+**Timing Analysis**
+
+The first request in each group was significantly slower because of application startup and warm-up. Therefore, the comparison below excludes the first request from each group.
+
+| Measurement | Registered Email | Unregistered Email |
+|---|---:|---:|
+| Average response time (after warm-up) | 135.85 ms | 143.59 ms |
+
+**Average Difference:** 7.74 ms
+
+The measured response times were reasonably close in this test sample. This indicates that the dummy password-hash verification helps reduce the timing difference between existing and non-existing staff accounts.
+
+These measurements provide evidence of improved timing consistency, but they do not prove that account enumeration is impossible under all conditions.
 
 ### Conclusion
 
 The account-enumeration tests were performed using registered and unregistered phone numbers and staff emails. The generic response behavior prevented the tested requests from revealing account existence.
+
+The staff-login timing comparison also showed similar average response times after excluding the initial warm-up requests.
 
 ---
 

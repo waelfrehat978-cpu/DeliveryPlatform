@@ -28,7 +28,6 @@ namespace DeliveryPlatform.Service.Services
         private readonly IResourceAuthorizationService _resourceAuthorization;
         private readonly ICurrentUser _currentUser;
 
-
         public OrderService(
             DeliveryPlatformDbContext context,
             IOptions<OrderOptions> orderOptions,
@@ -45,6 +44,7 @@ namespace DeliveryPlatform.Service.Services
             _auditScope = auditScope;
         }
 
+        // الحالات المسموح الانتقال إليها من كل حالة طلب.
         private static readonly Dictionary<OrderStatus, OrderStatus[]> AllowedTransitions = new()
         {
             [OrderStatus.Pending] = new[]
@@ -68,8 +68,8 @@ namespace DeliveryPlatform.Service.Services
             }
         };
 
-        private static bool IsUniqueConstraintViolation(
-            DbUpdateException exception)
+        // التحقق مما إذا كان الخطأ ناتجًا عن انتهاك قيد فريد في قاعدة البيانات.
+        private static bool IsUniqueConstraintViolation(DbUpdateException exception)
         {
             var sqlException =
                 exception.GetBaseException() as SqlException;
@@ -79,8 +79,8 @@ namespace DeliveryPlatform.Service.Services
                     sqlException.Number == 2627);
         }
 
-        private static bool IsDuplicateOrderCode(
-            DbUpdateException exception)
+        // التحقق مما إذا كان انتهاك القيد الفريد متعلقًا برقم الطلب تحديدًا.
+        private static bool IsDuplicateOrderCode(DbUpdateException exception)
         {
             var isUniqueViolation =
                 IsUniqueConstraintViolation(exception);
@@ -91,10 +91,8 @@ namespace DeliveryPlatform.Service.Services
                    message.Contains("IX_Order_OrderCode");
         }
 
-        // Create Order
-        public async Task<OrderResponseDto> CreateOrderAsync(
-            CreateOrderDto request,
-            string? idempotencyKey)
+        // التحقق من صلاحية المستخدم قبل السماح له بإنشاء طلب.
+        private async Task<(int CustomerId, string IdempotencyKey)>  EnsureCreateOrderAccessAsync(string? idempotencyKey)
         {
             if (_currentUser.Role != UserRole.Customer)
             {
@@ -113,174 +111,315 @@ namespace DeliveryPlatform.Service.Services
             await _resourceAuthorization.EnsureCustomerAccessAsync(
                 customerId);
 
-            if (idempotencyKey != null &&
-                (string.IsNullOrWhiteSpace(idempotencyKey) ||
-                 idempotencyKey.Length > 100))
+            // يجب أن تكون قيمة Idempotency-Key بصيغة GUID صحيحة.
+            // نستخدم الصيغة القياسية حتى تكون المقارنة والتخزين موحدين.
+            if (!Guid.TryParse(idempotencyKey, out var parsedKey))
             {
                 throw new ValidationException(
                     "Idempotency-Key",
-                    "Idempotency key must be between 1 and 100 characters.");
+                    "A valid GUID is required.");
             }
 
+            return (customerId, parsedKey.ToString("D"));
+        }
+
+        // التحقق من صحة بيانات الطلب قبل إنشائه.
+        private async Task EnsureCreateOrderRequestAsync( CreateOrderDto request,int customerId)
+        {
+            if (request.Items == null || !request.Items.Any())
+            {
+                throw new ValidationException(
+                    "Items",
+                    "Order must contain at least one item.");
+            }
+
+            if (!Enum.IsDefined(
+                typeof(PaymentMethod),
+                request.PaymentMethod))
+            {
+                throw new ValidationException(
+                    "PaymentMethod",
+                    "Invalid payment method.");
+            }
+
+            if (request.Items.Any(i => i.ProductId <= 0))
+            {
+                throw new ValidationException(
+                    "Items",
+                    "Product ID must be greater than zero.");
+            }
+
+            // التأكد من وجود المتجر في قاعدة البيانات.
+            var storeExists = await _context.Stores
+                .AnyAsync(s => s.Id == request.StoreId);
+
+            if (!storeExists)
+            {
+                throw new NotFoundException("Store not found.");
+            }
+
+            // التأكد من أن العنوان موجود ويتبع للعميل نفسه.
+            var addressExists = await _context.Addresses
+                .AnyAsync(a =>
+                    a.Id == request.AddressId &&
+                    a.CustomerId == customerId);
+
+            if (!addressExists)
+            {
+                throw new NotFoundException(
+                    $"Address {request.AddressId} was not found for customer {customerId}.");
+            }
+        }
+
+        // إنشاء طلب جديد.
+        public async Task<OrderResponseDto> CreateOrderAsync(CreateOrderDto request,string? idempotencyKey)
+        {
+            // الخطوة الأولى:
+            // التحقق من صلاحيات المستخدم قبل البدء بإنشاء الطلب.
+            // نتأكد من أن المستخدم عميل، وأن لديه CustomerId صالحًا،
+            // وأنه يملك صلاحية الوصول، وأن مفتاح Idempotency هو GUID صحيح.
+            var access = await EnsureCreateOrderAccessAsync(
+                idempotencyKey);
+
+            int customerId = access.CustomerId;
+
+            // استخدام المفتاح بعد توحيد صيغته.
+            idempotencyKey = access.IdempotencyKey;
+
+            // الخطوة الثانية:
+            // بدء معاملة في قاعدة البيانات.
+            // المعاملة تجمع عمليات إنشاء الطلب وتعديل المخزون معًا.
+            // إذا حدث خطأ قبل إتمام المعاملة، يمكن التراجع عن التغييرات.
+            //
+            // ReadCommitted تمنع قراءة بيانات لم تعتمدها معاملة أخرى بعد.
             await using var transaction =
                 await _context.Database.BeginTransactionAsync(
                     IsolationLevel.ReadCommitted);
 
             try
             {
-                // Lock requests using the same customer and key.
-                if (idempotencyKey != null)
+                // الخطوة الثالثة:
+                // الحصول على اتصال قاعدة البيانات الحالي.
+                // نحتاج الاتصال لتنفيذ أمر SQL خاص بقفل الطلبات المتكررة.
+                var sequenceConnection =
+                    _context.Database.GetDbConnection();
+
+                await using var lockCommand =
+                    sequenceConnection.CreateCommand();
+
+                // ربط أمر القفل بالمعاملة الحالية.
+                // بذلك يصبح القفل تابعًا لهذه المعاملة.
+                lockCommand.Transaction =
+                    transaction.GetDbTransaction();
+
+                // الخطوة الرابعة:
+                // طلب قفل حصري باستخدام sp_getapplock.
+                //
+                // نبني اسم القفل من رقم العميل ومفتاح Idempotency.
+                // إذا وصل طلبان بنفس العميل ونفس المفتاح،
+                // فلن يتمكنا من تنفيذ الجزء المحمي في الوقت نفسه.
+                //
+                // LockOwner = Transaction يعني أن SQL Server
+                // يحرر القفل تلقائيًا عند اعتماد المعاملة أو التراجع عنها.
+                lockCommand.CommandText = """
+                    DECLARE @result int;
+
+                    EXEC @result = sys.sp_getapplock
+                        @Resource = @Resource,
+                        @LockMode = 'Exclusive',
+                        @LockOwner = 'Transaction',
+                        @LockTimeout = 10000;
+
+                    SELECT @result;
+                    """;
+
+                var resourceParameter =
+                    lockCommand.CreateParameter();
+
+                resourceParameter.ParameterName = "@Resource";
+                resourceParameter.Value =
+                    $"OrderIdempotency:{customerId}:{idempotencyKey}";
+
+                lockCommand.Parameters.Add(resourceParameter);
+
+                // تنفيذ أمر القفل وقراءة النتيجة.
+                // القيمة السالبة تعني أن قاعدة البيانات لم تتمكن من منح القفل.
+                var lockResult = Convert.ToInt32(
+                    await lockCommand.ExecuteScalarAsync());
+
+                if (lockResult < 0)
                 {
-                    var sequenceConnection =
-                        _context.Database.GetDbConnection();
-
-                    await using var lockCommand =
-                        sequenceConnection.CreateCommand();
-
-                    lockCommand.Transaction =
-                        transaction.GetDbTransaction();
-
-                    lockCommand.CommandText = """
-                        DECLARE @result int;
-
-                        EXEC @result = sys.sp_getapplock
-                            @Resource = @Resource,
-                            @LockMode = 'Exclusive',
-                            @LockOwner = 'Transaction',
-                            @LockTimeout = 10000;
-
-                        SELECT @result;
-                        """;
-
-                    var resourceParameter =
-                        lockCommand.CreateParameter();
-
-                    resourceParameter.ParameterName = "@Resource";
-                    resourceParameter.Value =
-                        $"OrderIdempotency:{customerId}:{idempotencyKey}";
-
-                    lockCommand.Parameters.Add(resourceParameter);
-
-                    var lockResult = Convert.ToInt32(
-                        await lockCommand.ExecuteScalarAsync());
-
-                    if (lockResult < 0)
-                    {
-                        throw new BusinessRuleException(
-                            "Could not acquire the idempotency lock. Please retry.");
-                    }
-
-                    var existingOrder = await _context.Orders
-                        .AsNoTracking()
-                        .Include(o => o.OrderLines)
-                        .FirstOrDefaultAsync(o =>
-                            o.CustomerId == customerId &&
-                            o.IdempotencyKey == idempotencyKey);
-
-                    if (existingOrder != null)
-                    {
-                        await transaction.CommitAsync();
-
-                        return MapOrderToResponse(existingOrder);
-                    }
+                    throw new BusinessRuleException(
+                        "Could not acquire the idempotency lock. Please retry.");
                 }
 
-                // Validate request after checking the existing key.
-                if (request.Items == null || !request.Items.Any())
+                // الخطوة الخامسة:
+                // البحث عن طلب سابق باستخدام رقم العميل ومفتاح Idempotency.
+                // AsNoTracking لأننا نريد قراءة الطلب فقط دون تتبعه للتعديل.
+                // Include لتحميل تفاصيل المنتجات الموجودة داخل الطلب.
+                var existingOrder = await _context.Orders
+                    .AsNoTracking()
+                    .Include(o => o.OrderLines)
+                    .FirstOrDefaultAsync(o =>
+                        o.CustomerId == customerId &&
+                        o.IdempotencyKey == idempotencyKey);
+
+                if (existingOrder != null)
                 {
-                    throw new ValidationException(
-                        "Items",
-                        "Order must contain at least one item.");
+                    // إذا وجدنا طلبًا سابقًا بنفس المفتاح،
+                    // نعيد الطلب القديم بدل إنشاء طلب جديد.
+                    // هذا يمنع تكرار الطلب عند إعادة إرسال نفس العملية.
+                    await transaction.CommitAsync();
+
+                    return MapOrderToResponse(existingOrder);
                 }
 
-                if (!Enum.IsDefined(
-                    typeof(PaymentMethod),
-                    request.PaymentMethod))
-                {
-                    throw new ValidationException(
-                        "PaymentMethod",
-                        "Invalid payment method.");
-                }
+                // الخطوة السادسة:
+                // التحقق من بيانات الطلب الجديد.
+                // ننفذ هذا التحقق بعد البحث عن الطلب السابق،
+                // حتى نعيد الطلب القديم إذا كانت العملية قد نجحت سابقًا.
+                await EnsureCreateOrderRequestAsync(
+                    request,
+                    customerId);
 
-                if (request.Items.Any(i => i.ProductId <= 0))
-                {
-                    throw new ValidationException(
-                        "Items",
-                        "Product ID must be greater than zero.");
-                }
-
+                // الخطوة السابعة:
+                // استخراج أرقام المنتجات المطلوبة.
+                //
+                // Select لاستخراج ProductId من كل عنصر.
+                // Distinct لإزالة تكرار أرقام المنتجات من قائمة البحث فقط.
+                //
+                // هذا لا يحذف العناصر المكررة من الطلب نفسه.
+                // الهدف هو تحميل كل منتج مرة واحدة من قاعدة البيانات.
+                //
+                // أبقينا OrderBy مؤقتًا حتى نصل إلى نقطة المراجعة السادسة.
                 var productIds = request.Items
                     .Select(i => i.ProductId)
+                    .Distinct()
                     .ToList();
 
-                if (productIds.Distinct().Count() != productIds.Count)
-                {
-                    throw new ValidationException(
-                        "Items",
-                        "Duplicate products are not allowed.");
-                }
+                // الخطوة الثامنة:
+                // إنشاء SQL Parameter مستقل لكل رقم منتج.
+                //
+                // مثلًا إذا كانت لدينا ثلاثة منتجات:
+                // @p0 و @p1 و @p2
+                //
+                // استخدام Parameters يفصل القيم عن نص SQL،
+                // ويحافظ على تنفيذ الاستعلام بطريقة آمنة.
+                var parameters = productIds
+                    .Select((id, index) =>
+                        new SqlParameter($"@p{index}", id))
+                    .ToArray();
 
-                var storeExists = await _context.Stores
-                    .AnyAsync(s => s.Id == request.StoreId);
+                // جمع أسماء المعاملات لاستخدامها داخل IN.
+                var parameterNames = string.Join(
+                    ", ",
+                    parameters.Select(p => p.ParameterName));
 
-                if (!storeExists)
-                {
-                    throw new NotFoundException("Store not found.");
-                }
+                // الخطوة التاسعة:
+                // تحميل جميع المنتجات المطلوبة باستعلام واحد.
+                //
+                // بدل تنفيذ استعلام داخل foreach لكل منتج،
+                // نجمع المنتجات المطلوبة ونحمّلها دفعة واحدة.
+                //
+                // UPDLOCK يطلب أقفال تحديث على صفوف المنتجات.
+                // ROWLOCK يطلب استخدام أقفال على مستوى الصفوف.
+                // الهدف حماية المخزون أثناء معالجة الطلبات المتزامنة.
+                var sql = $"""
+                    SELECT *
+                    FROM dbo.Product WITH (UPDLOCK, ROWLOCK)
+                    WHERE Id IN ({parameterNames})
+                      AND StoreId = @storeId
+                    """;
 
-                var addressExists = await _context.Addresses
-                    .AnyAsync(a =>
-                        a.Id == request.AddressId &&
-                        a.CustomerId == customerId);
+                // إضافة رقم المتجر كمعامل مستقل.
+                // هذا يضمن تحميل المنتجات التابعة للمتجر المطلوب فقط.
+                var sqlParameters = parameters
+                    .Append(new SqlParameter("@storeId", request.StoreId))
+                    .ToArray();
 
-                if (!addressExists)
+                // تنفيذ الاستعلام وتحميل المنتجات إلى الذاكرة.
+                var products = await _context.Products
+                    .FromSqlRaw(sql, sqlParameters)
+                    .ToListAsync();
+
+                // الخطوة العاشرة:
+                // التأكد من أننا وجدنا جميع المنتجات المطلوبة.
+                // إذا كان العدد مختلفًا، فهذا يعني أن منتجًا واحدًا على الأقل
+                // غير موجود أو لا يتبع للمتجر المحدد.
+                if (products.Count != productIds.Count)
                 {
                     throw new NotFoundException(
-                        $"Address {request.AddressId} was not found for customer {customerId}.");
+                        "One or more products were not found in this store.");
                 }
 
-                var products = new List<Product>();
+                // الخطوة الحادية عشرة:
+                // تحويل قائمة المنتجات إلى Dictionary.
+                //
+                // المفتاح هو ProductId والقيمة هي كائن Product.
+                // هذا يسمح بالوصول المباشر للمنتج باستخدام رقمه،
+                // بدل البحث داخل القائمة في كل مرة.
+                var productsById = products.ToDictionary(
+                    p => p.Id);
 
-                foreach (var productId in productIds.OrderBy(id => id))
-                {
-                    var product = await _context.Products
-                        .FromSqlInterpolated($"""
-                            SELECT *
-                            FROM dbo.Product WITH (UPDLOCK, ROWLOCK)
-                            WHERE Id = {productId}
-                              AND StoreId = {request.StoreId}
-                            """)
-                        .FirstOrDefaultAsync();
-
-                    if (product == null)
+                // الخطوة الثانية عشرة:
+                // تجميع الكميات المطلوبة لكل منتج.
+                //
+                // قد يرسل العميل المنتج نفسه في أكثر من سطر.
+                // مثال:
+                // المنتج رقم 10، الكمية 2.
+                // المنتج رقم 10، الكمية 3.
+                //
+                // GroupBy يجمع السطرين، ويصبح إجمالي الكمية 5.
+                // لا نحذف الأسطر المكررة من الطلب،
+                // وإنما نجمع الكميات فقط حتى نفحص المخزون بشكل صحيح.
+                var requestedQuantities = request.Items
+                    .GroupBy(i => i.ProductId)
+                    .Select(g => new
                     {
-                        throw new NotFoundException(
-                            "One or more products were not found in this store.");
-                    }
+                        ProductId = g.Key,
+                        TotalQuantity = g.Sum(i => i.Quantity)
+                    })
+                    .ToList();
 
-                    products.Add(product);
-                }
-
-                decimal subtotal = 0;
-
-                foreach (var item in request.Items)
+                // الخطوة الثالثة عشرة:
+                // فحص المخزون باستخدام إجمالي الكمية المطلوبة لكل منتج.
+                // هذا يمنع قبول الطلب إذا كانت الكمية المجمعة
+                // أكبر من المخزون المتوفر.
+                foreach (var requested in requestedQuantities)
                 {
-                    var product = products.First(
-                        p => p.Id == item.ProductId);
+                    // الوصول إلى المنتج مباشرة من Dictionary.
+                    var product = productsById[requested.ProductId];
 
-                    if (product.StockQuantity < item.Quantity)
+                    if (product.StockQuantity < requested.TotalQuantity)
                     {
                         throw new BusinessRuleException(
                             $"Insufficient stock for {product.Name}.");
                     }
+                }
+
+                // الخطوة الرابعة عشرة:
+                // حساب المجموع الفرعي للطلب.
+                //
+                // نستخدم المنتجات التي حملناها سابقًا في الذاكرة.
+                // لا يوجد أي استعلام لقاعدة البيانات داخل هذه الحلقة.
+                decimal subtotal = 0;
+
+                foreach (var item in request.Items)
+                {
+                    var product = productsById[item.ProductId];
 
                     subtotal += product.Price * item.Quantity;
                 }
 
+                // قراءة رسوم التوصيل من الإعدادات.
                 decimal deliveryFee = _orderOptions.DeliveryFee;
 
+                // إنشاء رقم الطلب باستخدام التاريخ ورقم عشوائي وتسلسل قاعدة البيانات.
                 var orderCode = await CreateOrderCodeAsync();
 
+                // الخطوة الخامسة عشرة:
+                // إنشاء كائن الطلب في الذاكرة وتجهيز بياناته.
+                // لم يتم حفظ الطلب في قاعدة البيانات حتى هذه اللحظة.
                 var order = new Order
                 {
                     OrderCode = orderCode,
@@ -295,10 +434,20 @@ namespace DeliveryPlatform.Service.Services
                     IdempotencyKey = idempotencyKey
                 };
 
-                foreach (var item in request.Items.OrderBy(i => i.ProductId))
+                // الخطوة السادسة عشرة:
+                // إنشاء أسطر الطلب وتخفيض المخزون.
+                //
+                // نستخدم Dictionary للوصول إلى المنتج من الذاكرة مباشرة.
+                // لا يوجد استعلام لقاعدة البيانات داخل هذه الحلقة.
+                //
+                // كل عنصر في الطلب ينشئ OrderLine مستقلًا.
+                // لذلك إذا تكرر المنتج في الطلب، تبقى الأسطر منفصلة.
+                //
+                // نعدل StockQuantity على الكائن المحمّل،
+                // وEF Core يتتبع هذا التعديل ليحفظه لاحقًا.
+                foreach (var item in request.Items)
                 {
-                    var product = products.First(
-                        p => p.Id == item.ProductId);
+                    var product = productsById[item.ProductId];
 
                     order.OrderLines.Add(new OrderLine
                     {
@@ -312,17 +461,38 @@ namespace DeliveryPlatform.Service.Services
                     product.StockQuantity -= item.Quantity;
                 }
 
-                _context.Orders.Add(order);
+                // الخطوة السابعة عشرة:
+                // إضافة الطلب إلى ChangeTracker في EF Core.
+                //
+                // AddAsync لا ينفذ INSERT مباشرة في قاعدة البيانات.
+                // هو يحدد حالة الكائن بأنها Added حتى يتولى EF Core حفظه لاحقًا.
+                // عملية الحفظ الفعلية تتم عند استدعاء SaveChangesAsync.
+                //
+                // وبما أن الطلب يحتوي على OrderLines،
+                // فإن EF Core يتتبع العناصر المرتبطة به أيضًا.
+                await _context.Orders.AddAsync(order);
 
-                _context.OrderStatusHistories.Add(
+                // إضافة سجل يوضح أن الطلب أُنشئ بحالة Pending.
+                // نستخدم العلاقة من خلال StatusHistory.
+                order.StatusHistory.Add(
                     new OrderStatusHistory
                     {
-                        Order = order,
                         Status = OrderStatus.Pending,
                         OldStatus = null,
                         Note = "Order created."
                     });
 
+                // الخطوة الثامنة عشرة:
+                // حفظ جميع التغييرات التي يتتبعها EF Core.
+                //
+                // تشمل العمليات:
+                // - إضافة الطلب.
+                // - إضافة أسطر الطلب.
+                // - إضافة سجل الحالة الأول.
+                // - تحديث مخزون المنتجات.
+                //
+                // إذا حدث تعارض في رقم الطلب مع القيد الفريد،
+                // ننشئ رقمًا جديدًا ونعيد محاولة الحفظ.
                 for (var attempt = 1; ; attempt++)
                 {
                     try
@@ -333,20 +503,30 @@ namespace DeliveryPlatform.Service.Services
                     catch (DbUpdateException ex)
                         when (IsDuplicateOrderCode(ex) && attempt != 3)
                     {
+                        // إنشاء رقم طلب جديد عند حدوث تعارض،
+                        // ثم إعادة محاولة الحفظ.
                         order.OrderCode = await CreateOrderCodeAsync();
                     }
                 }
 
+                // الخطوة التاسعة عشرة:
+                // اعتماد المعاملة بعد نجاح حفظ جميع التغييرات.
+                // عند تنفيذ Commit تصبح التغييرات دائمة في قاعدة البيانات.
                 await transaction.CommitAsync();
 
+                // تحويل الطلب إلى DTO وإرجاعه للمستخدم.
                 return MapOrderToResponse(order);
             }
             catch (DbUpdateException ex)
                 when (idempotencyKey != null &&
                       IsUniqueConstraintViolation(ex))
             {
+                // إذا حدث انتهاك لقيد فريد،
+                // نتراجع عن المعاملة قبل محاولة البحث عن الطلب الموجود.
                 await transaction.RollbackAsync();
 
+                // نبحث مرة أخرى عن طلب يحمل نفس العميل ونفس المفتاح.
+                // إذا وجدناه، فهذا يعني أن الطلب موجود بالفعل.
                 var existingOrder = await _context.Orders
                     .AsNoTracking()
                     .Include(o => o.OrderLines)
@@ -359,16 +539,20 @@ namespace DeliveryPlatform.Service.Services
                     return MapOrderToResponse(existingOrder);
                 }
 
+                // إذا لم يكن الخطأ بسبب طلب سابق بنفس المفتاح،
+                // نعيد إطلاق الخطأ الأصلي حتى تتم معالجته بشكل صحيح.
                 throw;
             }
             catch
             {
+                // عند حدوث أي خطأ آخر، نتراجع عن جميع تغييرات المعاملة.
+                // هذا يمنع حفظ جزء من الطلب دون بقية التغييرات.
                 await transaction.RollbackAsync();
                 throw;
             }
         }
 
-        // Builds a new order code from the date, a random part and the sequence.
+        // إنشاء رقم طلب باستخدام التاريخ والجزء العشوائي والتسلسل.
         private async Task<string> CreateOrderCodeAsync()
         {
             var connection = _context.Database.GetDbConnection();
@@ -398,7 +582,7 @@ namespace DeliveryPlatform.Service.Services
             return $"{date:yyMM}{randomPart:D5}{sequenceNumber % 1000:D3}";
         }
 
-        // Get Order By Id
+        // جلب تفاصيل طلب محدد.
         public async Task<OrderDetailsDto> GetOrderByIdAsync(int orderId)
         {
             if (orderId <= 0)
@@ -479,13 +663,10 @@ namespace DeliveryPlatform.Service.Services
             };
         }
 
-        // Get Customer Orders
-        public async Task<PagedResultDto<CustomerOrderSummaryDto>>
-            GetCustomerOrdersAsync(
-                int customerId,
-                int page,
-                int pageSize)
+        // جلب طلبات عميل محدد مع دعم تقسيم النتائج إلى صفحات.
+        public async Task<PagedResultDto<CustomerOrderSummaryDto>> GetCustomerOrdersAsync( int customerId,  int page,int pageSize)
         {
+
             if (customerId <= 0)
             {
                 throw new ValidationException(
@@ -550,10 +731,8 @@ namespace DeliveryPlatform.Service.Services
             };
         }
 
-        // Update Order Status
-        public async Task<OrderResponseDto> UpdateOrderStatusAsync(
-            int orderId,
-            UpdateOrderStatusDto request)
+        // تحديث حالة الطلب.
+        public async Task<OrderResponseDto> UpdateOrderStatusAsync( int orderId, UpdateOrderStatusDto request)
         {
             if (orderId <= 0)
             {
@@ -607,37 +786,10 @@ namespace DeliveryPlatform.Service.Services
 
                 using (_auditScope.Enable())
                 {
-                    var oldStatus = order.Status;
-
-                    if ((request.Status == OrderStatus.Declined ||
-                         request.Status == OrderStatus.Cancelled) &&
-                        (oldStatus == OrderStatus.Pending ||
-                         oldStatus == OrderStatus.Accepted ||
-                         oldStatus == OrderStatus.Preparing))
-                    {
-                        foreach (var line in order.OrderLines)
-                        {
-                            var product = await _context.Products
-                                .FirstOrDefaultAsync(
-                                    p => p.Id == line.ProductId);
-
-                            if (product != null)
-                            {
-                                product.StockQuantity += line.Quantity;
-                            }
-                        }
-                    }
-
-                    order.Status = request.Status;
-
-                    _context.OrderStatusHistories.Add(
-                        new OrderStatusHistory
-                        {
-                            OrderId = order.Id,
-                            OldStatus = oldStatus,
-                            Status = request.Status,
-                            Note = request.Note
-                        });
+                    await ApplyStatusChangeAsync(
+                        order,
+                        request.Status,
+                        request.Note);
 
                     await _context.SaveChangesAsync();
                 }
@@ -653,7 +805,66 @@ namespace DeliveryPlatform.Service.Services
             }
         }
 
-        // Mapping
+        // منطق مشترك لتغيير حالة الطلب وإرجاع المخزون عند الحاجة.
+        private async Task ApplyStatusChangeAsync(  Order order,OrderStatus newStatus, string? note)
+        {
+            var oldStatus = order.Status;
+
+            var stopsTheOrder =
+                newStatus == OrderStatus.Declined ||
+                newStatus == OrderStatus.Cancelled;
+
+            var holdsStock =
+                oldStatus == OrderStatus.Pending ||
+                oldStatus == OrderStatus.Accepted ||
+                oldStatus == OrderStatus.Preparing;
+
+            if (stopsTheOrder && holdsStock)
+            {
+                // استخراج أرقام المنتجات الموجودة في أسطر الطلب.
+                // Distinct يمنع تكرار رقم المنتج في قائمة البحث.
+                var productIds = order.OrderLines
+                    .Select(line => line.ProductId)
+                    .Distinct()
+                    .ToList();
+
+                // تحميل جميع المنتجات باستعلام واحد بدل البحث عن كل منتج
+                // باستعلام منفصل داخل الحلقة.
+                var products = await _context.Products
+                    .Where(p => productIds.Contains(p.Id))
+                    .ToListAsync();
+
+                // تحويل النتائج إلى Dictionary للوصول المباشر إلى المنتج.
+                var productsById = products.ToDictionary(
+                    p => p.Id);
+
+                // هذه الحلقة تعمل على البيانات المحملة في الذاكرة.
+                // لا تنفذ استعلامًا جديدًا لقاعدة البيانات لكل سطر.
+                foreach (var line in order.OrderLines)
+                {
+                    if (productsById.TryGetValue(
+                        line.ProductId,
+                        out var product))
+                    {
+                        product.StockQuantity += line.Quantity;
+                    }
+                }
+            }
+
+            order.Status = newStatus;
+
+            // إضافة سجل جديد لتوثيق تغيير حالة الطلب.
+            _context.OrderStatusHistories.Add(
+                new OrderStatusHistory
+                {
+                    OrderId = order.Id,
+                    OldStatus = oldStatus,
+                    Status = newStatus,
+                    Note = note
+                });
+        }
+
+        // تحويل كائن الطلب إلى DTO مناسب لإرجاعه في الاستجابة.
         private static OrderResponseDto MapOrderToResponse(Order order)
         {
             return new OrderResponseDto
@@ -681,103 +892,74 @@ namespace DeliveryPlatform.Service.Services
             };
         }
 
-        // Decline abandoned pending orders
+        // رفض الطلبات التي بقيت بحالة Pending لأكثر من 30 دقيقة.
         public async Task<int> DeclineAbandonedPendingOrdersAsync()
         {
-            // تحديد الوقت الذي يفصل بين الطلبات القديمة والجديدة (30 دقيقة)
             var cutoffTime = _clock.UtcNow.AddMinutes(-30);
-
-            // تحديد حجم كل دفعة حتى لا نحمل جميع الطلبات القديمة دفعة واحدة
-            const int batchSize = 100;
-
-            // حفظ آخر رقم طلب تمت معالجته لاستخدامه في الدفعة التالية
-            var lastOrderId = 0;
-
-            // عدّاد لحساب عدد الطلبات التي تم رفضها بنجاح
             var declinedCount = 0;
 
-            while (true)
+            // جلب أرقام الطلبات القديمة التي ما زالت بحالة Pending.
+            var abandonedOrderIds = await _context.Orders
+                .Where(o =>
+                    o.Status == OrderStatus.Pending &&
+                    o.CreatedAtUtc <= cutoffTime &&
+                    !o.IsDeleted)
+                .Select(o => o.Id)
+                .ToListAsync();
+
+            // تتم معالجة كل طلب داخل معاملة مستقلة.
+            // نعيد تحميل الطلب ونتحقق من حالته مرة أخرى،
+            // حتى لا نرفض طلبًا غيّرت عملية أخرى حالته بعد الاستعلام الأول.
+            foreach (var orderId in abandonedOrderIds)
             {
-                // جلب أرقام 100 طلب كحد أقصى في كل مرة
-                var abandonedOrderIds = await _context.Orders
-                    .Where(o =>
-                        o.Id > lastOrderId &&
-                        o.Status == OrderStatus.Pending &&
-                        o.CreatedAtUtc <= cutoffTime &&
-                        !o.IsDeleted)
-                    .OrderBy(o => o.Id)
-                    .Select(o => o.Id)
-                    .Take(batchSize)
-                    .ToListAsync();
+                await using var transaction =
+                    await _context.Database.BeginTransactionAsync(
+                        IsolationLevel.Serializable);
 
-                if (abandonedOrderIds.Count == 0)
+                try
                 {
-                    break;
-                }
+                    // إعادة تحميل الطلب مع أسطره والتأكد أنه ما زال Pending.
+                    var order = await _context.Orders
+                        .Include(o => o.OrderLines)
+                        .FirstOrDefaultAsync(o =>
+                            o.Id == orderId &&
+                            o.Status == OrderStatus.Pending &&
+                            !o.IsDeleted);
 
-                lastOrderId = abandonedOrderIds[^1];
-
-                foreach (var orderId in abandonedOrderIds)
-                {
-                    await using var transaction =
-                        await _context.Database.BeginTransactionAsync(
-                            IsolationLevel.Serializable);
-
-                    try
+                    if (order is null)
                     {
-                        var order = await _context.Orders
-                            .Include(o => o.OrderLines)
-                                .ThenInclude(line => line.Product)
-                            .FirstOrDefaultAsync(o =>
-                                o.Id == orderId &&
-                                o.Status == OrderStatus.Pending &&
-                                !o.IsDeleted);
-
-                        if (order is null)
-                        {
-                            await transaction.CommitAsync();
-                            _context.ChangeTracker.Clear();
-                            continue;
-                        }
-
-                        using (_auditScope.Enable())
-                        {
-                            // Restore stock once within this transaction.
-                            foreach (var line in order.OrderLines)
-                            {
-                                if (line.Product is not null)
-                                {
-                                    line.Product.StockQuantity += line.Quantity;
-                                }
-                            }
-
-                          
-
-                            order.Status = OrderStatus.Declined;
-
-                            order.StatusHistory.Add(
-                                new OrderStatusHistory
-                                {
-                                    OldStatus = OrderStatus.Pending,
-                                    Status = OrderStatus.Declined,
-                                    Note = "Automatically declined because the order remained pending for more than 30 minutes."
-                                });
-
-                            await _context.SaveChangesAsync();
-                        }
-
                         await transaction.CommitAsync();
-
-                        declinedCount++;
-
                         _context.ChangeTracker.Clear();
+                        continue;
                     }
-                    catch
+
+                    // استخدام منطق تغيير الحالة المشترك.
+                    await ApplyStatusChangeAsync(
+                        order,
+                        OrderStatus.Declined,
+                        "Automatically declined because the order remained pending for more than 30 minutes.");
+
+                    // حفظ التغييرات مع تفعيل نطاق التدقيق.
+                    using (_auditScope.Enable())
                     {
-                        await transaction.RollbackAsync();
-                        _context.ChangeTracker.Clear();
-                        throw;
+                        await _context.SaveChangesAsync();
                     }
+
+                    await transaction.CommitAsync();
+
+                    declinedCount++;
+
+                    // تنظيف الكائنات المتتبعة قبل معالجة الطلب التالي.
+                    _context.ChangeTracker.Clear();
+                }
+                catch
+                {
+                    await transaction.RollbackAsync();
+
+                    // تنظيف الكائنات المتتبعة عند حدوث خطأ.
+                    _context.ChangeTracker.Clear();
+
+                    throw;
                 }
             }
 

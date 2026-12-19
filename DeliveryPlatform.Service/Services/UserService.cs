@@ -1,4 +1,5 @@
-﻿using DeliveryPlatform.Data.Context;
+﻿
+using DeliveryPlatform.Data.Context;
 using DeliveryPlatform.Data.Entities;
 using DeliveryPlatform.Data.Enums;
 using DeliveryPlatform.Service.Exceptions;
@@ -6,6 +7,7 @@ using DeliveryPlatform.Service.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Identity;
 using DeliveryPlatform.Service.DTOs.Users;
+
 namespace DeliveryPlatform.Service.Services;
 
 public class UserService : IUserService
@@ -13,15 +15,18 @@ public class UserService : IUserService
     private readonly DeliveryPlatformDbContext _context;
     private readonly IPasswordHasher<User> _passwordHasher;
 
+    private static readonly string DummyPasswordHash =
+        new PasswordHasher<User>().HashPassword(
+            new User(),
+            "not-a-real-password");
+
     public UserService(
-      DeliveryPlatformDbContext context,
-      IPasswordHasher<User> passwordHasher)
+        DeliveryPlatformDbContext context,
+        IPasswordHasher<User> passwordHasher)
     {
         _context = context;
         _passwordHasher = passwordHasher;
     }
-
- 
 
     public async Task<User> LoginStaffAsync(
         string email,
@@ -34,8 +39,15 @@ public class UserService : IUserService
             (user.Role != UserRole.Partner &&
              user.Role != UserRole.Admin))
         {
+            // Run one hash anyway to reduce timing differences.
+            _passwordHasher.VerifyHashedPassword(
+                new User(),
+                DummyPasswordHash,
+                password);
+
             throw new UnauthorizedException("Invalid credentials.");
         }
+
         var result = _passwordHasher.VerifyHashedPassword(
             user,
             user.PasswordHash!,
@@ -48,7 +60,9 @@ public class UserService : IUserService
 
         return user;
     }
-    public async Task<User> CreatePartnerAsync(CreatePartnerDto request)
+
+    public async Task<User> CreatePartnerAsync(
+        CreatePartnerDto request)
     {
         // Check whether the store exists.
         var storeExists = await _context.Stores
@@ -56,13 +70,15 @@ public class UserService : IUserService
 
         if (!storeExists)
             throw new NotFoundException("Store not found.");
+
         var partnerExists = await _context.Users
-    .AnyAsync(u => u.StoreId == request.StoreId
-                && u.Role == UserRole.Partner);
+            .AnyAsync(u => u.StoreId == request.StoreId
+                        && u.Role == UserRole.Partner);
 
         if (partnerExists)
             throw new ConflictException(
                 "This store already has a Partner.");
+
         // Check whether the email is already registered.
         var emailExists = await _context.Users
             .AnyAsync(u => u.Email == request.Email);
@@ -77,6 +93,7 @@ public class UserService : IUserService
             Role = UserRole.Partner,
             StoreId = request.StoreId
         };
+
         user.PasswordHash = _passwordHasher.HashPassword(
             user,
             request.Password);
@@ -87,5 +104,4 @@ public class UserService : IUserService
 
         return user;
     }
-
 }

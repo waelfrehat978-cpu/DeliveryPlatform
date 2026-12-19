@@ -1,4 +1,4 @@
-﻿
+﻿using DeliveryPlatform.Service.Helpers;
 using Hangfire;
 using DeliveryPlatform.Service.Interfaces;
 
@@ -16,8 +16,8 @@ public class NightlySalesReportOrchestratorJob
 
     public void Execute()
     {
-        // تحديد تاريخ التقرير: أمس بتوقيت UTC
-        var reportDate = _clock.UtcNow.Date.AddDays(-1);
+ 
+        var reportDate = AmmanCalendar.Today(_clock.UtcNow).AddDays(-1);
 
         // تشغيل مهمة إنشاء التقرير
         var reportJobId = BackgroundJob.Enqueue<NightlySalesReportJob>(

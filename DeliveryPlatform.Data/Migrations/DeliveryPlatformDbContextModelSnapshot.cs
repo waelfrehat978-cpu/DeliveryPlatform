@@ -498,10 +498,13 @@ namespace DeliveryPlatform.Data.Migrations
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("bit");
 
+                    b.Property<DateTime?>("NotificationSentAtUtc")
+                        .HasColumnType("datetime2");
+
                     b.Property<int>("OrderCount")
                         .HasColumnType("int");
 
-                    b.Property<DateTime>("ReportDateUtc")
+                    b.Property<DateTime>("ReportDate")
                         .HasColumnType("date");
 
                     b.Property<int>("StoreId")
@@ -531,7 +534,7 @@ namespace DeliveryPlatform.Data.Migrations
 
                     b.HasIndex("TopSellingProductId");
 
-                    b.HasIndex("StoreId", "ReportDateUtc")
+                    b.HasIndex("StoreId", "ReportDate")
                         .IsUnique();
 
                     b.ToTable("DailyReport", (string)null);

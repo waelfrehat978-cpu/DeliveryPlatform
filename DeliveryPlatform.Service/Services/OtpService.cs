@@ -87,10 +87,7 @@ public class OtpService : IOtpService
         _context.OtpCodes.Add(otp);
 
         await _context.SaveChangesAsync();
-
-        _otpSmsJobQueue.Enqueue(
-      phoneNumber,
-      $"Your verification code is: {code}");
+        _otpSmsJobQueue.Enqueue(otp.Id);
     }
     //2 VerifyCodeAsync
     public async Task<(User? User, string? SignupToken)> VerifyCodeAsync(
