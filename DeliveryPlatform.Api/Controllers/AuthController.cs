@@ -163,4 +163,74 @@ public class AuthController : ControllerBase
             CustomerId = _currentUser.CustomerId
         });
     }
+
+    [Authorize(Roles = "Admin")]
+    [HttpPost("hangfire-session")]
+    public IActionResult CreateHangfireSession()
+    {
+        var authorizationHeader =
+            Request.Headers.Authorization.ToString();
+
+        const string bearerPrefix = "Bearer ";//يستقبل Access Token الحالي عبر Bearer.
+
+        if (!authorizationHeader.StartsWith(
+            bearerPrefix,
+            StringComparison.OrdinalIgnoreCase))//يتأكد أن المستخدم Admin.
+        {
+            return Unauthorized();
+        }
+
+        var accessToken = authorizationHeader[bearerPrefix.Length..].Trim();
+
+        if (string.IsNullOrWhiteSpace(accessToken))
+        {
+            return Unauthorized();
+        }
+        //يضع نفس التوكن في Cookie آمنة.
+        Response.Cookies.Append(
+            "DeliveryPlatform.Hangfire.AccessToken",
+            accessToken,
+            new CookieOptions
+            {
+                HttpOnly = true,
+                Secure = true,
+                SameSite = SameSiteMode.Strict,
+                Path = "/hangfire"
+            });
+        //يسمح للمتصفح بفتح /hangfire.
+        return Ok(new
+        {
+            Message = "Hangfire dashboard session created."
+        });
+    }
+
+    [Authorize(Roles = "Admin")]
+    [HttpPost("hangfire-logout")]
+    public IActionResult LogoutFromHangfire()
+    {
+        Response.Cookies.Delete(
+            "DeliveryPlatform.Hangfire.AccessToken",
+            new CookieOptions
+            {
+                HttpOnly = true,
+                Secure = true,
+                SameSite = SameSiteMode.Strict,
+                Path = "/hangfire"
+            });
+
+        return Ok(new
+        {
+            Message = "Hangfire dashboard session ended."
+        });
+    }
+    /*
+     يحذف Cookie الخاصة بالـ Dashboard.
+
+لا يلغي Refresh Token.
+
+لا يسجل خروج المستخدم من الـ API.
+
+لا يؤثر على جلسة تسجيل الدخول العادية.     
+     */
+
 }

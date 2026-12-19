@@ -475,6 +475,68 @@ namespace DeliveryPlatform.Data.Migrations
                     b.ToTable("Customer", (string)null);
                 });
 
+            modelBuilder.Entity("DeliveryPlatform.Data.Entities.DailyReport", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("CreatedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("DeletedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("DeletedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("bit");
+
+                    b.Property<int>("OrderCount")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("ReportDateUtc")
+                        .HasColumnType("date");
+
+                    b.Property<int>("StoreId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("TopSellingProductId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("TopSellingProductName")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<int>("TopSellingQuantity")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("TotalRevenue")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("UpdatedByUserId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TopSellingProductId");
+
+                    b.HasIndex("StoreId", "ReportDateUtc")
+                        .IsUnique();
+
+                    b.ToTable("DailyReport", (string)null);
+                });
+
             modelBuilder.Entity("DeliveryPlatform.Data.Entities.Order", b =>
                 {
                     b.Property<int>("Id")
@@ -1208,6 +1270,24 @@ namespace DeliveryPlatform.Data.Migrations
                     b.Navigation("CartLine");
 
                     b.Navigation("ProductOption");
+                });
+
+            modelBuilder.Entity("DeliveryPlatform.Data.Entities.DailyReport", b =>
+                {
+                    b.HasOne("DeliveryPlatform.Data.Entities.Store", "Store")
+                        .WithMany()
+                        .HasForeignKey("StoreId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("DeliveryPlatform.Data.Entities.Product", "TopSellingProduct")
+                        .WithMany()
+                        .HasForeignKey("TopSellingProductId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Store");
+
+                    b.Navigation("TopSellingProduct");
                 });
 
             modelBuilder.Entity("DeliveryPlatform.Data.Entities.Order", b =>

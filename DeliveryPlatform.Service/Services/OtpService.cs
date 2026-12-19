@@ -15,21 +15,22 @@ namespace DeliveryPlatform.Service.Services;
 
 public class OtpService : IOtpService
 {
+    private readonly IOtpSmsJobQueue _otpSmsJobQueue;
     private readonly IClockService _clock;
     private readonly DeliveryPlatformDbContext _context;
-    private readonly ISmsSender _smsSender;
+ 
     private readonly OtpOptions _otpOptions;
 
     public OtpService(
      DeliveryPlatformDbContext context,
-     ISmsSender smsSender,
      IOptions<OtpOptions> otpOptions,
-     IClockService clock)
+     IClockService clock, IOtpSmsJobQueue otpSmsJobQueue)
     {
         _context = context;
-        _smsSender = smsSender;
+       
         _otpOptions = otpOptions.Value;
         _clock = clock;
+        _otpSmsJobQueue = otpSmsJobQueue;
     }
 
     // 1. Request OTP
@@ -87,10 +88,9 @@ public class OtpService : IOtpService
 
         await _context.SaveChangesAsync();
 
-        // Send OTP through SMS sender.
-        await _smsSender.SendAsync(
-            phoneNumber,
-            $"Your verification code is: {code}");
+        _otpSmsJobQueue.Enqueue(
+      phoneNumber,
+      $"Your verification code is: {code}");
     }
     //2 VerifyCodeAsync
     public async Task<(User? User, string? SignupToken)> VerifyCodeAsync(
